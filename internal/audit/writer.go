@@ -22,7 +22,6 @@ import (
 
 	"golang.org/x/mod/sumdb/note"
 	"golang.org/x/mod/sumdb/tlog"
-	"golang.org/x/sys/unix"
 
 	"github.com/aarush323/zscalerthon/internal/core"
 )
@@ -600,14 +599,14 @@ func (w *Writer) writeAndSync(data, mirrorData []byte) error {
 	if _, err := w.file.Write(data); err != nil {
 		return fmt.Errorf("write audit log: %w", err)
 	}
-	if err := unix.Fdatasync(int(w.file.Fd())); err != nil {
+	if err := syncFile(w.file); err != nil {
 		return fmt.Errorf("fdatasync audit log: %w", err)
 	}
 	if w.mirrorFile != nil && len(mirrorData) > 0 {
 		if _, err := w.mirrorFile.Write(mirrorData); err != nil {
 			return fmt.Errorf("write sandbox mirror: %w", err)
 		}
-		if err := unix.Fdatasync(int(w.mirrorFile.Fd())); err != nil {
+		if err := syncFile(w.mirrorFile); err != nil {
 			return fmt.Errorf("fdatasync sandbox mirror: %w", err)
 		}
 	}
@@ -713,7 +712,7 @@ func (w *Writer) appendInternalEvent(eventType, summary string) {
 
 // rotateSegment performs log rotation without breaking the chain (AUDIT D5).
 func (w *Writer) rotateSegment() error {
-	if err := unix.Fdatasync(int(w.file.Fd())); err != nil {
+	if err := syncFile(w.file); err != nil {
 		return fmt.Errorf("fdatasync before rotate: %w", err)
 	}
 	w.emitCheckpoint(context.Background())
