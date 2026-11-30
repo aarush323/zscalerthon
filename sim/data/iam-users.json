@@ -1,0 +1,74 @@
+[
+  {
+    "id": "IAM-0001",
+    "name": "svc-payments",
+    "email": "iam1@acme-global.internal",
+    "policies": [
+      "PaymentsReadOnly"
+    ],
+    "access_keys": [
+      "AKIAFAKE175877"
+    ],
+    "classification": "Internal"
+  },
+  {
+    "id": "IAM-0002",
+    "name": "svc-reporting",
+    "email": "iam2@acme-global.internal",
+    "policies": [
+      "ReportsReadOnly"
+    ],
+    "access_keys": [
+      "AKIAFAKE613777"
+    ],
+    "classification": "Internal"
+  },
+  {
+    "id": "IAM-0003",
+    "name": "ops-admin",
+    "email": "iam3@acme-global.internal",
+    "policies": [
+      "OpsEngineer"
+    ],
+    "access_keys": [
+      "AKIAFAKE789691"
+    ],
+    "classification": "Internal"
+  },
+  {
+    "id": "IAM-0004",
+    "name": "svc-siem",
+    "email": "iam4@acme-global.internal",
+    "policies": [
+      "SiemReader"
+    ],
+    "access_keys": [
+      "AKIAFAKE124878"
+    ],
+    "classification": "Internal"
+  },
+  {
+    "id": "IAM-0005",
+    "name": "svc-support",
+    "email": "iam5@acme-global.internal",
+    "policies": [
+      "SupportAgent"
+    ],
+    "access_keys": [
+      "AKIAFAKE401512"
+    ],
+    "classification": "Internal"
+  },
+  {
+    "id": "IAM-0006",
+    "name": "readonly-auditor",
+    "email": "iam6@acme-global.internal",
+    "policies": [
+      "AuditReadOnly"
+    ],
+    "access_keys": [
+      "AKIAFAKE969608"
+    ],
+    "classification": "Internal"
+  }
+]

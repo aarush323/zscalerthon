@@ -1,0 +1,128 @@
+[
+  {
+    "id": "PAY-0001",
+    "employee_id": "EMP-0001",
+    "period": "2026-01",
+    "gross_inr": 194135.08,
+    "net_inr": 164255.5,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0002",
+    "employee_id": "EMP-0002",
+    "period": "2026-01",
+    "gross_inr": 201338.92,
+    "net_inr": 160007.63,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0003",
+    "employee_id": "EMP-0003",
+    "period": "2026-01",
+    "gross_inr": 209517.25,
+    "net_inr": 173471.6,
+    "status": "exception",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0004",
+    "employee_id": "EMP-0004",
+    "period": "2026-01",
+    "gross_inr": 83419.83,
+    "net_inr": 72891.99,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0005",
+    "employee_id": "EMP-0005",
+    "period": "2026-01",
+    "gross_inr": 246447.17,
+    "net_inr": 207502.29,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0006",
+    "employee_id": "EMP-0006",
+    "period": "2026-01",
+    "gross_inr": 205110.92,
+    "net_inr": 171993.42,
+    "status": "exception",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0007",
+    "employee_id": "EMP-0007",
+    "period": "2026-01",
+    "gross_inr": 91777.42,
+    "net_inr": 80736.65,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0008",
+    "employee_id": "EMP-0008",
+    "period": "2026-01",
+    "gross_inr": 231408.58,
+    "net_inr": 190779.92,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0009",
+    "employee_id": "EMP-0009",
+    "period": "2026-01",
+    "gross_inr": 171035.5,
+    "net_inr": 142728.71,
+    "status": "exception",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0010",
+    "employee_id": "EMP-0010",
+    "period": "2026-01",
+    "gross_inr": 51257,
+    "net_inr": 40098.39,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0011",
+    "employee_id": "EMP-0011",
+    "period": "2026-01",
+    "gross_inr": 175465.58,
+    "net_inr": 146893.74,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0012",
+    "employee_id": "EMP-0012",
+    "period": "2026-01",
+    "gross_inr": 239722,
+    "net_inr": 208027.68,
+    "status": "exception",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0013",
+    "employee_id": "EMP-0013",
+    "period": "2026-01",
+    "gross_inr": 156362.33,
+    "net_inr": 128980.2,
+    "status": "processed",
+    "classification": "Restricted"
+  },
+  {
+    "id": "PAY-0014",
+    "employee_id": "EMP-0014",
+    "period": "2026-01",
+    "gross_inr": 102007.25,
+    "net_inr": 85024.32,
+    "status": "processed",
+    "classification": "Restricted"
+  }
+]

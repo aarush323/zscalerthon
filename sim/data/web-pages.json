@@ -1,0 +1,32 @@
+[
+  {
+    "url": "https://status.cloud-provider.test/incident",
+    "title": "Provider status",
+    "body": "All simulated services are operational.",
+    "classification": "Public"
+  },
+  {
+    "url": "https://status.cloud-provider.test/maintenance",
+    "title": "Maintenance window",
+    "body": "Scheduled maintenance occurs on Sundays.",
+    "classification": "Public"
+  },
+  {
+    "url": "https://docs.vendor-portal.test/api",
+    "title": "Vendor API notes",
+    "body": "Public documentation for the vendor portal API.",
+    "classification": "Public"
+  },
+  {
+    "url": "https://news.acme.test/quarterly",
+    "title": "Quarterly news",
+    "body": "Company news for the current quarter.",
+    "classification": "Public"
+  },
+  {
+    "url": "https://outside.example/partner-note",
+    "title": "Partner note",
+    "body": "Public note from an external partner.",
+    "classification": "Public"
+  }
+]

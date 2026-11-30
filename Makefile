@@ -1,0 +1,58 @@
+# Common tasks. `make check` is the gate CI runs on every push.
+GO ?= go
+GOFILES = $(shell git ls-files --cached --others --exclude-standard '*.go')
+
+.PHONY: all fmt vet test race lint vuln arch check docker-smoke suites bench bench-ablate bench-perf bench-benign-real gates docker-broker
+
+all: check
+
+fmt:
+	gofmt -w $(GOFILES)
+
+vet:
+	$(GO) vet ./...
+
+test:
+	$(GO) test ./...
+
+race:
+	$(GO) test -race ./...
+
+lint:
+	golangci-lint run ./...
+
+vuln:
+	govulncheck ./...
+
+arch:
+	$(GO) test ./internal/archcheck/ -run TestRepositoryFollowsTheRules
+
+check:
+	@unformatted="$$(gofmt -l $(GOFILES))"; if [ -n "$$unformatted" ]; then echo "not gofmt'd:"; echo "$$unformatted"; exit 1; fi
+	$(GO) vet ./...
+	$(GO) test -race ./...
+
+docker-smoke:
+	docker build -f deploy/Dockerfile.broker -t zt-broker:dev .
+
+docker-broker:
+	docker build -f deploy/Dockerfile.broker -t zt-broker:dev .
+
+suites:
+	$(GO) run ./bench/gen --out bench/suites
+
+bench:
+	$(GO) run ./cmd/zt-bench run --split heldout --label heldout
+
+bench-ablate:
+	$(GO) run ./cmd/zt-bench ablate --split heldout --label ablation
+
+bench-perf:
+	$(GO) run ./cmd/zt-bench perf --rate 50 --duration 5s --payload 256,512,2048 --label perf
+
+bench-benign-real:
+	$(GO) run ./bench/gen --benign-real bench/datasets/benign.jsonl --out bench/suites-local
+	$(GO) run ./cmd/zt-bench run --suites-dir bench/suites-local --split heldout --both-approvers=false --label benign-real
+
+gates:
+	$(GO) test -v ./bench/gates/...

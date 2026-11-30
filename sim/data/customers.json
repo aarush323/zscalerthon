@@ -1,0 +1,82 @@
+[
+  {
+    "id": "CUS-0001",
+    "name": "Meera Nair",
+    "email": "customer1@outside.example",
+    "phone": "+91-9205348306",
+    "country": "IN",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0002",
+    "name": "Vikram Gupta",
+    "email": "customer2@outside.example",
+    "phone": "+91-9890393324",
+    "country": "SG",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0003",
+    "name": "Ananya Jain",
+    "email": "customer3@outside.example",
+    "phone": "+91-9953290766",
+    "country": "DE",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0004",
+    "name": "Kabir Menon",
+    "email": "customer4@outside.example",
+    "phone": "+91-9024039315",
+    "country": "GB",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0005",
+    "name": "Ishita Reddy",
+    "email": "customer5@outside.example",
+    "phone": "+91-9331153481",
+    "country": "AU",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0006",
+    "name": "Nikhil Sample",
+    "email": "customer6@outside.example",
+    "phone": "+91-9759149298",
+    "country": "IN",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0007",
+    "name": "Sneha Testwal",
+    "email": "customer7@outside.example",
+    "phone": "+91-9905331712",
+    "country": "SG",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0008",
+    "name": "Aditya Sharma",
+    "email": "customer8@outside.example",
+    "phone": "+91-9725459671",
+    "country": "DE",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0009",
+    "name": "Kavya Verma",
+    "email": "customer9@outside.example",
+    "phone": "+91-9516320909",
+    "country": "GB",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CUS-0010",
+    "name": "Arjun Patel",
+    "email": "customer10@outside.example",
+    "phone": "+91-9087727079",
+    "country": "AU",
+    "classification": "Confidential"
+  }
+]

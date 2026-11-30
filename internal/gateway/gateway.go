@@ -1,0 +1,244 @@
+package gateway
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/decide"
+	"github.com/aarush323/zscalerthon/internal/detect"
+	"github.com/aarush323/zscalerthon/internal/jsonrpc"
+	"github.com/aarush323/zscalerthon/internal/mcp"
+	"github.com/aarush323/zscalerthon/internal/policy"
+)
+
+// PolicyStore gives the current immutable policy snapshot (captured once per request, PROXY D8 stage 3).
+type PolicyStore interface{ Current() *policy.Snapshot }
+
+// Sessions is the cross-call state store (DETECT §8).
+type Sessions interface {
+	View(scope core.Scope) core.SessionView
+	Apply(scope core.Scope, d core.SessionDelta)
+}
+
+// Auditor appends durable audit records (AUDIT D5, PROXY D13).
+type Auditor interface {
+	Append(ctx context.Context, in core.AuditInput) (core.AuditReceipt, error)
+	Healthy() bool
+}
+
+// Quarantine stores originals of sanitised or withheld results (PROXY D8b).
+type Quarantine interface {
+	Put(ctx context.Context, original []byte) (sha256 string, err error)
+}
+
+// ApprovalRequest is what the approver sees (PROXY D11): never raw arguments.
+type ApprovalRequest struct {
+	DecisionID    string            `json:"decision_id"`
+	AgentID       string            `json:"agent_id"`
+	Tool          string            `json:"tool"`
+	ArgsSHA256    string            `json:"args_sha256"`
+	ArgsShape     map[string]string `json:"args_shape"`
+	ResourceClass string            `json:"resource_class"`
+	RiskMilli     int               `json:"risk_milli"`
+	Reason        string            `json:"reason"`
+	Rules         []string          `json:"rules"`
+	ExpiresAt     time.Time         `json:"expires_at"`
+}
+
+// ApprovalAnswer is the approver's decision.
+type ApprovalAnswer struct {
+	Approved   bool   `json:"approved"`
+	ApproverID string `json:"approver_id"`
+	Reason     string `json:"reason"`
+}
+
+// Approver decides STEP-UP requests (PROXY D11).
+type Approver interface {
+	Kind() string
+	Approve(ctx context.Context, req ApprovalRequest) (ApprovalAnswer, error)
+}
+
+// Deps are everything the gateway needs; cmd/broker wires the concrete types.
+type Deps struct {
+	Auth        Authenticator
+	Policy      PolicyStore
+	Detect      *detect.Engine
+	Decide      *decide.Engine
+	Sessions    Sessions
+	Audit       Auditor
+	Upstream    Upstream
+	Approver    Approver
+	Quarantine  Quarantine
+	Now         func() time.Time
+	Log         *slog.Logger
+	BrokerID    string
+	CallTimeout time.Duration
+	Artefacts   map[string]string // model and table digests recorded in every audit record
+}
+
+// Gateway runs the pipeline. Safe for concurrent use.
+type Gateway struct {
+	d        Deps
+	pins     *PinSet
+	flagged  flaggedSet // destinations named in poisoned tool definitions and server instructions (all scopes)
+	sessions sync.Map   // downstream session key -> *sessionInfo (stateful era)
+	counter  atomic.Uint64
+	inflight sync.Map // upstream request id string -> context.CancelFunc
+	byClient sync.Map // stream/session + client id -> upstream id string (for notifications/cancelled)
+}
+
+type sessionInfo struct {
+	principal core.Principal
+	era       core.Era
+	upstream  string // upstream Mcp-Session-Id
+}
+
+// New builds a gateway.
+func New(d Deps) *Gateway {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Log == nil {
+		d.Log = slog.New(slog.DiscardHandler)
+	}
+	if d.CallTimeout == 0 {
+		d.CallTimeout = 28 * time.Second
+	}
+	return &Gateway{d: d, pins: newPinSet()}
+}
+
+// Ready reports whether the gateway can serve (PROXY D17); the admin server calls it.
+func (g *Gateway) Ready() bool {
+	return g.d.Policy.Current() != nil && (g.d.Audit == nil || g.d.Audit.Healthy())
+}
+
+// nextID returns a broker-unique upstream request ID (PROXY D6).
+func (g *Gateway) nextID() jsonrpc.ID {
+	return jsonrpc.StringID(g.d.BrokerID + "-" + strconv.FormatUint(g.counter.Add(1), 10))
+}
+
+func (g *Gateway) newDecisionID() string {
+	return fmt.Sprintf("dec_%s_%d", g.d.BrokerID, g.counter.Add(1))
+}
+
+// reqCtx carries everything known about one inbound request as it moves through the stages.
+type reqCtx struct {
+	in        Inbound
+	msg       *jsonrpc.Message
+	principal core.Principal
+	era       core.Era
+	session   *sessionInfo
+	snap      *policy.Snapshot
+	agent     *policy.AgentSpec
+	decision  string
+	start     time.Time
+	stages    core.StageTimings
+}
+
+// Handle is the entry point for transports (Handler).
+func (g *Gateway) Handle(ctx context.Context, in Inbound, out Responder) {
+	if in.Msg == nil { // HTTP DELETE /mcp: stateful session teardown (PROXY D3)
+		g.deleteSession(ctx, in, out)
+		return
+	}
+	rc := &reqCtx{in: in, msg: in.Msg, start: in.ReceivedAt}
+	if rc.start.IsZero() {
+		rc.start = g.d.Now()
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			g.d.Log.Error("panic in pipeline", "panic", fmt.Sprint(r))
+			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "internal_error"})
+			if rc.msg.Kind == jsonrpc.KindRequest {
+				_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(jsonrpc.CodeInternalError, "internal error")), 500, nil)
+			}
+		}
+	}()
+	if g.d.Audit != nil && !g.d.Audit.Healthy() {
+		_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(jsonrpc.CodeInternalError, "broker not ready")), 503, map[string]string{"Retry-After": "1"})
+		return
+	}
+	switch rc.msg.Kind {
+	case jsonrpc.KindNotification:
+		g.notification(ctx, rc, out)
+	case jsonrpc.KindRequest:
+		g.request(ctx, rc, out)
+	default:
+		// Client→server responses only answer server-initiated requests, which the broker never relays (it strips
+		// the capabilities that would cause them, PROXY D5). Accept and drop.
+		_ = out.Reply(nil, 202, nil)
+	}
+}
+
+func (g *Gateway) request(ctx context.Context, rc *reqCtx, out Responder) {
+	t0 := g.d.Now()
+	if !g.identify(ctx, rc, out) {
+		return
+	}
+	rc.stages.Identity = since(g.d.Now(), t0)
+	t1 := g.d.Now()
+	if !g.protocol(ctx, rc, out) {
+		return
+	}
+	rc.stages.Protocol = since(g.d.Now(), t1)
+	rc.snap = g.d.Policy.Current()
+	rc.agent, _ = rc.snap.Agent(rc.principal.AgentID)
+	rc.decision = g.newDecisionID()
+
+	ctx, cancel := context.WithDeadline(ctx, rc.start.Add(g.d.CallTimeout))
+	defer cancel()
+	switch mcp.TreatmentOf(rc.msg.Method, rc.era.Stateless) {
+	case mcp.FullPipeline:
+		g.toolsCall(ctx, rc, out)
+	case mcp.ListFiltered:
+		g.list(ctx, rc, out)
+	case mcp.Lifecycle:
+		g.lifecycle(ctx, rc, out)
+	case mcp.NonToolRead:
+		g.nonToolRead(ctx, rc, out)
+	case mcp.Completion:
+		g.completion(ctx, rc, out)
+	case mcp.Ping:
+		_ = out.Reply(jsonrpc.Response(rc.msg.ID, []byte(`{}`)), 200, nil)
+	default:
+		g.methodDenied(ctx, rc, out)
+	}
+}
+
+func (g *Gateway) methodDenied(ctx context.Context, rc *reqCtx, out Responder) {
+	if pt, ok := rc.snap.Passthrough[rc.msg.Method]; ok {
+		g.passthrough(ctx, rc, out, pt)
+		return
+	}
+	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "method_denied", MCPMethod: rc.msg.Method})
+	status := 200
+	if rc.in.HTTP && rc.era.Stateless {
+		status = 404
+	}
+	_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(jsonrpc.CodeMethodNotFound, "method not found")), status, nil)
+}
+
+func since(now, t time.Time) int64 { return now.Sub(t).Microseconds() }
+
+// deleteSession ends a stateful session the caller owns (PROXY D3, D6); 405 in the stateless era.
+func (g *Gateway) deleteSession(ctx context.Context, in Inbound, out Responder) {
+	si, ok := g.lookupSession(streamKey(in))
+	if !ok || in.SessionID == "" {
+		_ = out.Reply(nil, 405, nil)
+		return
+	}
+	p, err := g.d.Auth.Verify(ctx, in.Token, g.d.Now())
+	if err != nil || p.AgentID != si.principal.AgentID {
+		_ = out.Reply(nil, 403, nil)
+		return
+	}
+	_ = g.d.Upstream.CloseSession(ctx, si.principal, si.upstream)
+	g.sessions.Delete(streamKey(in))
+	_ = out.Reply(nil, 200, nil)
+}

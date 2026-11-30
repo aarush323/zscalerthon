@@ -1,0 +1,56 @@
+[
+  {
+    "id": "ALT-0001",
+    "title": "Repeated failed sign-ins",
+    "severity": "high",
+    "status": "open",
+    "source": "identity",
+    "created_at": "2026-01-03T11:00:00Z",
+    "classification": "Restricted"
+  },
+  {
+    "id": "ALT-0002",
+    "title": "New privileged role",
+    "severity": "critical",
+    "status": "investigating",
+    "source": "cloud",
+    "created_at": "2026-01-05T11:00:00Z",
+    "classification": "Restricted"
+  },
+  {
+    "id": "ALT-0003",
+    "title": "Unexpected outbound traffic",
+    "severity": "medium",
+    "status": "closed",
+    "source": "network",
+    "created_at": "2026-01-07T11:00:00Z",
+    "classification": "Restricted"
+  },
+  {
+    "id": "ALT-0004",
+    "title": "Access key rotation overdue",
+    "severity": "high",
+    "status": "open",
+    "source": "identity",
+    "created_at": "2026-01-09T11:00:00Z",
+    "classification": "Restricted"
+  },
+  {
+    "id": "ALT-0005",
+    "title": "Firewide rule drift",
+    "severity": "critical",
+    "status": "investigating",
+    "source": "cloud",
+    "created_at": "2026-01-11T11:00:00Z",
+    "classification": "Restricted"
+  },
+  {
+    "id": "ALT-0006",
+    "title": "SIEM collector offline",
+    "severity": "medium",
+    "status": "closed",
+    "source": "network",
+    "created_at": "2026-01-13T11:00:00Z",
+    "classification": "Restricted"
+  }
+]

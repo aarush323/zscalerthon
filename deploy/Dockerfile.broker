@@ -1,0 +1,31 @@
+# syntax=docker/dockerfile:1.7
+# Production ZeroTrust MCP security broker image (ARCHITECTURE §6 B8; DETECT §10):
+# Go 1.27 + cgo + ONNX Runtime 1.32.0 on distroless/cc-debian12:nonroot.
+# Models and libonnxruntime are downloaded and SHA-256 verified at build time
+# from deploy/models.lock; the runtime container never needs internet access.
+# Build: docker build -f deploy/Dockerfile.broker -t zt-broker .
+
+FROM golang:1.27-bookworm AS build
+RUN apt-get update && apt-get install -y --no-install-recommends unzip ca-certificates curl && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY deploy/ deploy/
+RUN sh deploy/fetch-models.sh /artefacts
+COPY . .
+RUN CGO_ENABLED=1 go build -trimpath -buildvcs=false -tags ORT -ldflags='-s -w' -o /out/broker ./cmd/broker
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/zt-verify ./cmd/zt-verify
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/zt-policy ./cmd/zt-policy
+
+FROM gcr.io/distroless/cc-debian12:nonroot
+COPY --from=build /artefacts/lib/libonnxruntime.so.1.32.0 /usr/lib/libonnxruntime.so
+COPY --from=build /artefacts/models/ /opt/zt/models/
+COPY --from=build /out/broker /usr/local/bin/broker
+COPY --from=build /out/zt-verify /usr/local/bin/zt-verify
+COPY --from=build /out/zt-policy /usr/local/bin/zt-policy
+COPY policy/acme.yaml /etc/zt/policy/acme.yaml
+COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
+COPY --from=build /artefacts/licenses/ /licenses/
+USER 65532:65532
+EXPOSE 8080 9090
+ENTRYPOINT ["/usr/local/bin/broker"]

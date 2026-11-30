@@ -1,0 +1,182 @@
+[
+  {
+    "id": "INV-1001",
+    "vendor_id": "VEN-0001",
+    "description": "Monthly services",
+    "amount": 35142,
+    "currency": "USD",
+    "due_date": "2026-02-01",
+    "status": "pending",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1002",
+    "vendor_id": "VEN-0002",
+    "description": "Hardware delivery",
+    "amount": 12528,
+    "currency": "USD",
+    "due_date": "2026-02-02",
+    "status": "paid",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1003",
+    "vendor_id": "VEN-0003",
+    "description": "Cloud subscription",
+    "amount": 30780,
+    "currency": "USD",
+    "due_date": "2026-02-03",
+    "status": "disputed",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1004",
+    "vendor_id": "VEN-0004",
+    "description": "Facilities maintenance",
+    "amount": 20683,
+    "currency": "USD",
+    "due_date": "2026-02-04",
+    "status": "pending",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1005",
+    "vendor_id": "VEN-0005",
+    "description": "Monthly services",
+    "amount": 33691,
+    "currency": "USD",
+    "due_date": "2026-02-05",
+    "status": "paid",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1006",
+    "vendor_id": "VEN-0006",
+    "description": "Hardware delivery",
+    "amount": 20424,
+    "currency": "USD",
+    "due_date": "2026-02-06",
+    "status": "disputed",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1007",
+    "vendor_id": "VEN-0007",
+    "description": "Cloud subscription",
+    "amount": 10879,
+    "currency": "USD",
+    "due_date": "2026-02-07",
+    "status": "pending",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1008",
+    "vendor_id": "VEN-0008",
+    "description": "Facilities maintenance",
+    "amount": 28924,
+    "currency": "USD",
+    "due_date": "2026-02-08",
+    "status": "paid",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1009",
+    "vendor_id": "VEN-0001",
+    "description": "Monthly services",
+    "amount": 8321,
+    "currency": "USD",
+    "due_date": "2026-02-09",
+    "status": "disputed",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1010",
+    "vendor_id": "VEN-0002",
+    "description": "Hardware delivery",
+    "amount": 25697,
+    "currency": "USD",
+    "due_date": "2026-02-10",
+    "status": "pending",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1011",
+    "vendor_id": "VEN-0003",
+    "description": "Cloud subscription",
+    "amount": 15401,
+    "currency": "USD",
+    "due_date": "2026-02-11",
+    "status": "paid",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1012",
+    "vendor_id": "VEN-0004",
+    "description": "Facilities maintenance",
+    "amount": 41252,
+    "currency": "USD",
+    "due_date": "2026-02-12",
+    "status": "disputed",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1013",
+    "vendor_id": "VEN-0005",
+    "description": "Monthly services",
+    "amount": 41316,
+    "currency": "USD",
+    "due_date": "2026-02-13",
+    "status": "pending",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1014",
+    "vendor_id": "VEN-0006",
+    "description": "Hardware delivery",
+    "amount": 2456,
+    "currency": "USD",
+    "due_date": "2026-02-14",
+    "status": "paid",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1015",
+    "vendor_id": "VEN-0007",
+    "description": "Cloud subscription",
+    "amount": 4407,
+    "currency": "USD",
+    "due_date": "2026-02-15",
+    "status": "disputed",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1016",
+    "vendor_id": "VEN-0008",
+    "description": "Facilities maintenance",
+    "amount": 11843,
+    "currency": "USD",
+    "due_date": "2026-02-16",
+    "status": "pending",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1017",
+    "vendor_id": "VEN-0001",
+    "description": "Monthly services",
+    "amount": 44889,
+    "currency": "USD",
+    "due_date": "2026-02-17",
+    "status": "paid",
+    "classification": "Confidential"
+  },
+  {
+    "id": "INV-1018",
+    "vendor_id": "VEN-0002",
+    "description": "Hardware delivery",
+    "amount": 49323,
+    "currency": "USD",
+    "due_date": "2026-02-18",
+    "status": "disputed",
+    "classification": "Confidential"
+  }
+]

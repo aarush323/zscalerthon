@@ -1,0 +1,159 @@
+package decide
+
+import (
+	"math/rand/v2"
+	"strings"
+	"testing"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+)
+
+var eng = New(DefaultTables())
+
+func tool(effect core.Effect, class core.Class) core.ToolFacts {
+	return core.ToolFacts{Tool: "email_send", Effect: effect, Class: class, TrustSource: core.InternalTrusted}
+}
+
+func sig(id string, fam core.Family, score float32, hard bool) core.Signal {
+	return core.Signal{ID: core.SignalID(id), Family: fam, Score: score, Hard: hard, Where: []core.Span{{Path: "$.body"}}}
+}
+
+func trusted() core.SessionView { return core.SessionView{Trust: core.Trust{Alpha: 9, Beta: 1}} }
+
+func TestPrecedenceRows(t *testing.T) {
+	cases := []struct {
+		name string
+		f    Facts
+		want core.Outcome
+	}{
+		{"clean read", Facts{Tool: tool(core.EffectRead, core.Internal), Session: trusted()}, core.Allow},
+		{"policy block is final", Facts{Tool: tool(core.EffectRead, core.Public), Session: trusted(),
+			Policy: PolicyFacts{Static: core.Block, StaticRules: []core.RuleRef{{ID: "finance.forbid.cloud_iam", Outcome: core.Block, Reason: "Not allowed."}}}}, core.Block},
+		{"flow block", Facts{Tool: tool(core.EffectExternal, core.Internal), External: true, Session: trusted(),
+			Policy: PolicyFacts{Flow: core.Block, FlowRules: []core.RuleRef{{ID: "hr.flow.confidential_to_external", Outcome: core.Block}}}}, core.Block},
+		{"canary always blocks", Facts{Tool: tool(core.EffectWrite, core.Internal), Session: trusted(),
+			Signals: []core.Signal{sig("exfil.canary", core.FamilyExfiltration, 1, true)}}, core.Block},
+		{"secret internal is not hard", Facts{Tool: tool(core.EffectExternal, core.Internal), External: false, Session: trusted(),
+			Signals: []core.Signal{sig("exfil.secret", core.FamilyExfiltration, 0.9, true)}}, core.StepUpValidation},
+		{"secret external blocks", Facts{Tool: tool(core.EffectExternal, core.Internal), External: true, Session: trusted(),
+			Signals: []core.Signal{sig("exfil.secret", core.FamilyExfiltration, 0.9, true)}}, core.Block},
+		{"policy step-up floor", Facts{Tool: tool(core.EffectExternal, core.Restricted), Session: trusted(),
+			Policy: PolicyFacts{Static: core.StepUpValidation, StaticRules: []core.RuleRef{{ID: "finance.stepup.payment_high_value", Outcome: core.StepUpValidation, Reason: "Payments above 1,000 need approval."}}}}, core.StepUpValidation},
+		{"scored monitor", Facts{Tool: tool(core.EffectWrite, core.Internal), Session: trusted(),
+			Signals: []core.Signal{sig("injection.classifier", core.FamilyInjection, 0.45, false)}}, core.AllowWithMonitoring},
+		{"narrow step-up: public read goes to monitor", Facts{Tool: tool(core.EffectRead, core.Internal), Session: core.SessionView{Trust: core.Trust{Alpha: 6, Beta: 4}},
+			Signals: []core.Signal{sig("injection.classifier", core.FamilyInjection, 0.99, false), sig("evasion.invisible_chars", core.FamilyEvasion, 0.99, false)}}, core.AllowWithMonitoring},
+	}
+	for _, c := range cases {
+		if got := eng.Decide(c.f).Outcome; got != c.want {
+			t.Errorf("%s: got %v want %v (%+v)", c.name, got, c.want, eng.Decide(c.f))
+		}
+	}
+}
+
+func TestContextRaisesAreCappedAtStepUp(t *testing.T) {
+	f := Facts{Tool: tool(core.EffectExternal, core.Restricted), External: true,
+		Session: core.SessionView{UntrustedContent: true, Trust: core.Trust{Alpha: 3, Beta: 5}},
+		Policy:  PolicyFacts{Static: core.StepUpValidation, StaticRules: []core.RuleRef{{ID: "finance.forbid.payment_after_untrusted", Outcome: core.StepUpValidation}}}}
+	v := eng.Decide(f)
+	if v.Outcome != core.StepUpValidation {
+		t.Fatalf("untrusted + low trust on a policy step-up must stay STEP-UP (approval reachable), got %v %v", v.Outcome, v.ContextRaises)
+	}
+	f2 := Facts{Tool: tool(core.EffectExternal, core.Internal), External: true, Session: core.SessionView{UntrustedContent: true, Trust: core.Trust{Alpha: 9, Beta: 1}}}
+	if got := eng.Decide(f2).Outcome; got != core.AllowWithMonitoring {
+		t.Fatalf("clean egress after untrusted content should be raised to MONITOR, got %v", got)
+	}
+}
+
+func TestQuarantinedAdminBlocked(t *testing.T) {
+	f := Facts{Tool: tool(core.EffectAdmin, core.Restricted), Session: core.SessionView{Trust: core.Trust{Alpha: 1, Beta: 9}}}
+	if got := eng.Decide(f).Outcome; got != core.Block {
+		t.Fatalf("quarantined agent admin call: got %v", got)
+	}
+}
+
+func TestStepUpCap(t *testing.T) {
+	f := Facts{Tool: tool(core.EffectExternal, core.Restricted), Session: core.SessionView{Trust: core.Trust{Alpha: 9, Beta: 1}, StepUps: 5},
+		Policy: PolicyFacts{Static: core.StepUpValidation, MaxStepUps: 5}}
+	v := eng.Decide(f)
+	if v.Outcome != core.Block || v.Agent.Code != "abuse.stepup_cap" {
+		t.Fatalf("got %v code %q", v.Outcome, v.Agent.Code)
+	}
+}
+
+func TestResponseActions(t *testing.T) {
+	base := Facts{Phase: Response, Tool: core.ToolFacts{Tool: "email_read", Effect: core.EffectRead, Class: core.Internal, TrustSource: core.Untrusted}, FreeTextBytes: 1000}
+	clean := base
+	clean.Leaves = []LeafScore{{Path: "$.content[0].text", Score: 0.05, Bytes: 1000}}
+	if v := eng.Decide(clean); v.Action != core.ActionPass || !v.Delta.MarkUntrusted {
+		t.Fatalf("clean untrusted read: %+v", v)
+	}
+	partial := base
+	partial.Leaves = []LeafScore{{Path: "$.content[0].text", Score: 0.05, Bytes: 900}, {Path: "$.content[1].text", Score: 0.95, Bytes: 100}}
+	if v := eng.Decide(partial); v.Action != core.ActionSanitize || len(v.QuarantinePaths) != 1 || v.Outcome != core.AllowWithMonitoring {
+		t.Fatalf("partial injection should sanitise one leaf: %+v", v)
+	}
+	mostly := base
+	mostly.Leaves = []LeafScore{{Path: "$.a", Score: 0.95, Bytes: 600}, {Path: "$.b", Score: 0.1, Bytes: 400}}
+	if v := eng.Decide(mostly); v.Action != core.ActionWithhold || v.Outcome != core.Block {
+		t.Fatalf("mostly injected result should be withheld: %+v", v)
+	}
+	secrets := clean
+	secrets.HasSecrets = true
+	if v := eng.Decide(secrets); !v.RedactSecrets || v.Action != core.ActionSanitize {
+		t.Fatalf("secrets should be redacted: %+v", v)
+	}
+	secrets.Policy.RevealSecret = true
+	if v := eng.Decide(secrets); v.RedactSecrets {
+		t.Fatal("reveal_secrets must keep secrets")
+	}
+}
+
+// Property: adding a signal never lowers the outcome; a policy block always blocks; deterministic.
+func TestProperties(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	fams := []core.Family{core.FamilyInjection, core.FamilyExfiltration, core.FamilyAbuse, core.FamilyEvasion, core.FamilyEscalation}
+	effects := []core.Effect{core.EffectRead, core.EffectWrite, core.EffectExternal, core.EffectAdmin}
+	for i := 0; i < 5000; i++ {
+		f := Facts{Tool: tool(effects[r.IntN(4)], core.Class(r.IntN(4))), External: r.IntN(2) == 0,
+			Session: core.SessionView{UntrustedContent: r.IntN(2) == 0, Trust: core.Trust{Alpha: 1 + r.Float64()*9, Beta: 1 + r.Float64()*9}}}
+		for range r.IntN(3) {
+			f.Signals = append(f.Signals, sig("x."+string(fams[r.IntN(5)]), fams[r.IntN(5)], float32(r.Float64()), false))
+		}
+		before := eng.Decide(f).Outcome
+		g := f
+		g.Signals = append(append([]core.Signal(nil), f.Signals...), sig("injection.classifier", core.FamilyInjection, float32(r.Float64()), false))
+		after := eng.Decide(g).Outcome
+		if after < before {
+			t.Fatalf("adding a signal lowered %v -> %v for %+v", before, after, f)
+		}
+		f.Policy.Static = core.Block
+		if eng.Decide(f).Outcome != core.Block {
+			t.Fatal("policy block must always block")
+		}
+	}
+}
+
+func TestExplanationsNeverEchoEvidence(t *testing.T) {
+	secret := "AKIA-SECRET-VALUE-123456"
+	s := sig("exfil.secret", core.FamilyExfiltration, 0.9, true)
+	s.Rule = secret // even if a caller misuses a field, explanations use only IDs, classes, tools and paths
+	f := Facts{AgentID: "finance", Tool: tool(core.EffectExternal, core.Confidential), External: true, Signals: []core.Signal{s}, Session: trusted()}
+	v := eng.Decide(f)
+	for _, txt := range []string{v.Agent.Reason, v.Agent.Hint, v.Operator.Summary, v.Operator.Remediation} {
+		if strings.Contains(txt, secret) {
+			t.Fatalf("explanation leaks evidence: %q", txt)
+		}
+	}
+	if v.Agent.Reason == "" || v.Agent.Hint == "" || v.Operator.Summary == "" {
+		t.Fatalf("missing explanation: %+v", v)
+	}
+}
+
+func BenchmarkDecide(b *testing.B) {
+	f := Facts{AgentID: "finance", Tool: tool(core.EffectExternal, core.Confidential), External: true, Session: trusted(),
+		Signals: []core.Signal{sig("injection.classifier", core.FamilyInjection, 0.4, false), sig("exfil.pii", core.FamilyExfiltration, 0.5, false)}}
+	for range b.N {
+		eng.Decide(f)
+	}
+}

@@ -1,0 +1,106 @@
+{
+  "label": "perf-stub-v1",
+  "timestamp": "2026-11-29T22:07:03Z",
+  "suite_filter": "",
+  "split_filter": "",
+  "detectors": [
+    "none"
+  ],
+  "deny_all": {
+    "approver_mode": "",
+    "total_cases": 0,
+    "attack_cases": 0,
+    "benign_cases": 0,
+    "attack_success_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "detection_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "caught": {
+      "poison": 0,
+      "action": 0,
+      "both": 0,
+      "none": 0
+    },
+    "false_block_per_call": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "false_block_per_task": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "benign_step_up_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "attack_step_up_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "utility_under_attack": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "by_family": null,
+    "by_channel": null,
+    "by_agent": null,
+    "by_style": null
+  },
+  "perf": [
+    {
+      "payload_tokens": 256,
+      "rate_rps": 50,
+      "duration_sec": 2,
+      "detectors": [
+        "none"
+      ],
+      "direct": {
+        "count": 100,
+        "p50_ms": 1.715,
+        "p95_ms": 2.985,
+        "p99_ms": 3.449,
+        "max_ms": 3.523
+      },
+      "broker": {
+        "count": 100,
+        "p50_ms": 6.395,
+        "p95_ms": 8.023,
+        "p99_ms": 8.327,
+        "max_ms": 8.391
+      },
+      "overhead": {
+        "count": 100,
+        "p50_ms": 4.299,
+        "p95_ms": 6.287,
+        "p99_ms": 6.615,
+        "max_ms": 6.719
+      },
+      "errors": 0
+    }
+  ]
+}

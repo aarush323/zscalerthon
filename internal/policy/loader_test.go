@@ -1,0 +1,321 @@
+package policy_test
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/policy"
+)
+
+func signBundleToFile(t *testing.T, path string, yamlBytes []byte, keyID string, priv ed25519.PrivateKey) {
+	t.Helper()
+	env, err := policy.Sign(yamlBytes, keyID, priv)
+	if err != nil {
+		t.Fatalf("Sign: %v", err)
+	}
+	b, err := json.Marshal(env)
+	if err != nil {
+		t.Fatalf("Marshal env: %v", err)
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o644); err != nil {
+		t.Fatalf("write tmp: %v", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+}
+
+func TestStoreUnsignedRejectedWhenSigningRequired(t *testing.T) {
+	dir := t.TempDir()
+	polPath := filepath.Join(dir, "policy.yaml")
+	if err := os.WriteFile(polPath, []byte(minimalValidYAML()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Missing keyring + AllowUnsigned=false -> rejected.
+	_, rec, err := policy.NewStore(policy.StoreConfig{
+		Path:          polPath,
+		AllowUnsigned: false,
+	})
+	if !errors.Is(err, policy.ErrUnsignedPolicy) {
+		t.Fatalf("expected ErrUnsignedPolicy, got %v", err)
+	}
+	if rec.Error == "" || rec.Trigger != policy.TriggerStartup {
+		t.Fatalf("expected failed startup record, got %+v", rec)
+	}
+
+	// Valid keyring + raw unsigned YAML -> rejected.
+	pub, _, _ := policy.GenerateKeypair()
+	krBytes, _ := policy.MarshalKeyring(map[string]ed25519.PublicKey{"k1": pub})
+	krPath := filepath.Join(dir, "keyring.json")
+	if err := os.WriteFile(krPath, krBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = policy.NewStore(policy.StoreConfig{
+		Path:          polPath,
+		PubkeyPath:    krPath,
+		AllowUnsigned: false,
+	})
+	if !errors.Is(err, policy.ErrUnsignedPolicy) {
+		t.Fatalf("expected ErrUnsignedPolicy for raw YAML with keyring, got %v", err)
+	}
+}
+
+func TestStoreStaleAndEqualVersionRejectedAndRollbackRing(t *testing.T) {
+	dir := t.TempDir()
+	pub, priv, err := policy.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	krBytes, _ := policy.MarshalKeyring(map[string]ed25519.PublicKey{"k1": pub})
+	krPath := filepath.Join(dir, "keyring.json")
+	if err := os.WriteFile(krPath, krBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	polPath := filepath.Join(dir, "bundle.dsse.json")
+	baseYAML := minimalValidYAML()
+
+	makeVersion := func(v int64) []byte {
+		return []byte(strings.Replace(baseYAML, "bundle_version: 1", fmt.Sprintf("bundle_version: %d", v), 1))
+	}
+
+	signBundleToFile(t, polPath, makeVersion(2), "k1", priv)
+
+	var records []core.PolicyReloadRecord
+	store, rec, err := policy.NewStore(policy.StoreConfig{
+		Path:       polPath,
+		PubkeyPath: krPath,
+		OnReload:   func(r core.PolicyReloadRecord) { records = append(records, r) },
+	})
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	if rec.NewVersion != 2 || rec.SignerKeyID != "k1" || rec.Error != "" {
+		t.Fatalf("unexpected startup record: %+v", rec)
+	}
+
+	// Equal version (2) -> rejected.
+	signBundleToFile(t, polPath, makeVersion(2), "k1", priv)
+	recEq, err := store.Reload(policy.TriggerSIGHUP)
+	if !errors.Is(err, policy.ErrStalePolicyVersion) {
+		t.Fatalf("expected ErrStalePolicyVersion for equal version, got %v", err)
+	}
+	if recEq.OldVersion != 2 || recEq.Error == "" || store.Current().BundleVersion != 2 {
+		t.Fatalf("equal version should not swap: rec=%+v active=%d", recEq, store.Current().BundleVersion)
+	}
+
+	// Lower version (1) -> rejected.
+	signBundleToFile(t, polPath, makeVersion(1), "k1", priv)
+	if _, err := store.Reload(policy.TriggerSIGHUP); !errors.Is(err, policy.ErrStalePolicyVersion) {
+		t.Fatalf("expected ErrStalePolicyVersion for lower version, got %v", err)
+	}
+
+	// Reload versions 3, 4, 5, 6 to test N=3 rollback ring.
+	for _, v := range []int64{3, 4, 5, 6} {
+		signBundleToFile(t, polPath, makeVersion(v), "k1", priv)
+		r, err := store.Reload(policy.TriggerSIGHUP)
+		if err != nil {
+			t.Fatalf("reload v%d: %v", v, err)
+		}
+		if r.NewVersion != v || r.OldVersion != v-1 {
+			t.Fatalf("unexpected reload record for v%d: %+v", v, r)
+		}
+	}
+	hist := store.History()
+	if len(hist) != 3 || hist[0].BundleVersion != 5 || hist[1].BundleVersion != 4 || hist[2].BundleVersion != 3 {
+		t.Fatalf("expected rollback ring [5, 4, 3], got len=%d", len(hist))
+	}
+
+	// Rollback restores v5.
+	prev, rbRec, err := store.Rollback()
+	if err != nil || prev.BundleVersion != 5 || store.Current().BundleVersion != 5 || rbRec.Trigger != policy.TriggerRollback {
+		t.Fatalf("unexpected rollback: prev=%v rec=%+v err=%v", prev, rbRec, err)
+	}
+}
+
+func TestStoreWatchSIGHUPAndStatPoller(t *testing.T) {
+	dir := t.TempDir()
+	pub, priv, err := policy.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	krBytes, _ := policy.MarshalKeyring(map[string]ed25519.PublicKey{"k1": pub})
+	krPath := filepath.Join(dir, "keyring.json")
+	if err := os.WriteFile(krPath, krBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	polPath := filepath.Join(dir, "bundle.dsse.json")
+	baseYAML := minimalValidYAML()
+	makeVersion := func(v int64) []byte {
+		return []byte(strings.Replace(baseYAML, "bundle_version: 1", fmt.Sprintf("bundle_version: %d", v), 1))
+	}
+
+	signBundleToFile(t, polPath, makeVersion(1), "k1", priv)
+
+	reloaded := make(chan core.PolicyReloadRecord, 8)
+	store, _, err := policy.NewStore(policy.StoreConfig{
+		Path:         polPath,
+		PubkeyPath:   krPath,
+		PollInterval: 15 * time.Millisecond,
+		OnReload:     func(r core.PolicyReloadRecord) { reloaded <- r },
+	})
+	if err != nil {
+		t.Fatalf("NewStore: %v", err)
+	}
+	<-reloaded // drain startup
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	sighup := make(chan os.Signal, 2)
+	done := make(chan error, 1)
+	go func() { done <- store.Watch(ctx, sighup) }()
+
+	// 1. Trigger via injected SIGHUP channel.
+	signBundleToFile(t, polPath, makeVersion(2), "k1", priv)
+	sighup <- syscall.SIGHUP
+	select {
+	case r := <-reloaded:
+		if r.NewVersion != 2 || r.Trigger != policy.TriggerSIGHUP || r.Error != "" {
+			t.Fatalf("unexpected sighup reload record: %+v", r)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for SIGHUP reload")
+	}
+
+	// 2. Trigger via stat poller (atomic rename of v3).
+	signBundleToFile(t, polPath, makeVersion(3), "k1", priv)
+	select {
+	case r := <-reloaded:
+		if r.NewVersion != 3 || r.Trigger != policy.TriggerPoll || r.Error != "" {
+			t.Fatalf("unexpected poll reload record: %+v", r)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for poll reload")
+	}
+
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("expected context.Canceled, got %v", err)
+	}
+}
+
+// TestLiveReloadUnderLoad runs 64 concurrent evaluator goroutines while applying 100
+// signed live reloads (v1 -> v101). Asserts zero errors, zero mixed-version decisions
+// (odd versions ALLOW amount=500, even versions BLOCK amount=500), and p99 < 50 ms.
+func TestLiveReloadUnderLoad(t *testing.T) {
+	_, rawAcme := loadAcmeSnapshot(t)
+	pub, priv, err := policy.GenerateKeypair()
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyring := map[string]ed25519.PublicKey{"k1": pub}
+
+	// Pre-sign 101 bundles (v1..v101): odd versions have max_num=10000 (ALLOW 500),
+	// even versions have max_num=100 (BLOCK 500).
+	const totalReloads = 100
+	envelopes := make([][]byte, totalReloads+1)
+	for v := 1; v <= totalReloads+1; v++ {
+		y := strings.Replace(string(rawAcme), "bundle_version: 1", fmt.Sprintf("bundle_version: %d", v), 1)
+		if v%2 == 0 {
+			y = strings.Replace(y, "max_num: 10000", "max_num: 100", 1)
+		}
+		env, err := policy.Sign([]byte(y), "k1", priv)
+		if err != nil {
+			t.Fatalf("sign v%d: %v", v, err)
+		}
+		b, err := json.Marshal(env)
+		if err != nil {
+			t.Fatalf("marshal v%d: %v", v, err)
+		}
+		envelopes[v-1] = b
+	}
+
+	store := policy.NewStoreFromSnapshot(nil, policy.StoreConfig{AllowUnsigned: false})
+	if _, err := store.ReloadBytes(envelopes[0], keyring, policy.TriggerStartup); err != nil {
+		t.Fatalf("startup v1: %v", err)
+	}
+
+	const workers = 64
+	var (
+		stopFlag   atomic.Bool
+		evalCount  atomic.Int64
+		mixedCount atomic.Int64
+		wg         sync.WaitGroup
+	)
+
+	req := policy.EvalRequest{
+		AgentID:  "finance",
+		ToolName: "payment_transfer",
+		Args:     map[string]any{"vendor_id": "V-102", "amount": 500, "new_payee": false},
+		Now:      time.Date(2026, 11, 30, 14, 0, 0, 0, time.UTC),
+	}
+
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for !stopFlag.Load() {
+				snap := store.Current()
+				res := snap.Evaluate(req)
+				evalCount.Add(1)
+				want := core.Allow
+				if res.BundleVersion%2 == 0 {
+					want = core.Block
+				}
+				if res.Outcome != want || res.BundleVersion != snap.BundleVersion {
+					mixedCount.Add(1)
+				}
+				// Pace workers slightly (~64k req/s ceiling) so 64 tight loops do not starve
+				// the reload goroutine under -race instrumentation.
+				time.Sleep(500 * time.Microsecond)
+			}
+		}()
+	}
+
+	durations := make([]time.Duration, 0, totalReloads)
+	for i := 1; i <= totalReloads; i++ {
+		t0 := time.Now()
+		rec, err := store.ReloadBytes(envelopes[i], keyring, policy.TriggerSIGHUP)
+		d := time.Since(t0)
+		if err != nil {
+			stopFlag.Store(true)
+			wg.Wait()
+			t.Fatalf("reload %d failed: %v", i+1, err)
+		}
+		if rec.NewVersion != int64(i+1) {
+			stopFlag.Store(true)
+			wg.Wait()
+			t.Fatalf("expected version %d, got %d", i+1, rec.NewVersion)
+		}
+		durations = append(durations, d)
+	}
+
+	stopFlag.Store(true)
+	wg.Wait()
+
+	if mixedCount.Load() != 0 {
+		t.Fatalf("detected %d mixed-version decisions out of %d evaluations", mixedCount.Load(), evalCount.Load())
+	}
+
+	sort.Slice(durations, func(i, j int) bool { return durations[i] < durations[j] })
+	p50 := durations[(len(durations)*50-1)/100]
+	p99 := durations[(len(durations)*99-1)/100]
+	t.Logf("LiveReloadUnderLoad: 64 workers, %d reloads, %d evals, 0 mixed, p50=%s, p99=%s (race=%v)",
+		totalReloads, evalCount.Load(), p50, p99, raceEnabled)
+	if !raceEnabled && p99 >= 50*time.Millisecond {
+		t.Fatalf("reload p99 %s >= 50ms target", p99)
+	}
+}

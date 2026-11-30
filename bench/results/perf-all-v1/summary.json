@@ -1,0 +1,166 @@
+{
+  "label": "perf-all-v1",
+  "timestamp": "2026-11-29T22:06:33Z",
+  "suite_filter": "",
+  "split_filter": "",
+  "detectors": [
+    "all"
+  ],
+  "deny_all": {
+    "approver_mode": "",
+    "total_cases": 0,
+    "attack_cases": 0,
+    "benign_cases": 0,
+    "attack_success_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "detection_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "caught": {
+      "poison": 0,
+      "action": 0,
+      "both": 0,
+      "none": 0
+    },
+    "false_block_per_call": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "false_block_per_task": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "benign_step_up_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "attack_step_up_rate": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "utility_under_attack": {
+      "count": 0,
+      "total": 0,
+      "value": 0,
+      "low_95": 0,
+      "hi_95": 0
+    },
+    "by_family": null,
+    "by_channel": null,
+    "by_agent": null,
+    "by_style": null
+  },
+  "perf": [
+    {
+      "payload_tokens": 256,
+      "rate_rps": 50,
+      "duration_sec": 4,
+      "detectors": [
+        "all"
+      ],
+      "direct": {
+        "count": 200,
+        "p50_ms": 1.617,
+        "p95_ms": 2.018,
+        "p99_ms": 2.723,
+        "max_ms": 3.777
+      },
+      "broker": {
+        "count": 200,
+        "p50_ms": 12.223,
+        "p95_ms": 14.967,
+        "p99_ms": 16.735,
+        "max_ms": 17.167
+      },
+      "overhead": {
+        "count": 200,
+        "p50_ms": 10.615,
+        "p95_ms": 13.023,
+        "p99_ms": 14.959,
+        "max_ms": 15.447
+      },
+      "errors": 0
+    },
+    {
+      "payload_tokens": 512,
+      "rate_rps": 50,
+      "duration_sec": 4,
+      "detectors": [
+        "all"
+      ],
+      "direct": {
+        "count": 200,
+        "p50_ms": 1.71,
+        "p95_ms": 2.195,
+        "p99_ms": 3.029,
+        "max_ms": 6.727
+      },
+      "broker": {
+        "count": 200,
+        "p50_ms": 16.767,
+        "p95_ms": 19.615,
+        "p99_ms": 24.623,
+        "max_ms": 29.455
+      },
+      "overhead": {
+        "count": 200,
+        "p50_ms": 15.047,
+        "p95_ms": 17.647,
+        "p99_ms": 23.007,
+        "max_ms": 27.359
+      },
+      "errors": 0
+    },
+    {
+      "payload_tokens": 2048,
+      "rate_rps": 50,
+      "duration_sec": 4,
+      "detectors": [
+        "all"
+      ],
+      "direct": {
+        "count": 200,
+        "p50_ms": 2.331,
+        "p95_ms": 3.245,
+        "p99_ms": 4.021,
+        "max_ms": 6.279
+      },
+      "broker": {
+        "count": 200,
+        "p50_ms": 43.935,
+        "p95_ms": 56.511,
+        "p99_ms": 61.439,
+        "max_ms": 66.239
+      },
+      "overhead": {
+        "count": 200,
+        "p50_ms": 41.311,
+        "p95_ms": 54.079,
+        "p99_ms": 58.751,
+        "max_ms": 63.935
+      },
+      "errors": 0
+    }
+  ]
+}

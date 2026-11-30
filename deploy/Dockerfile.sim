@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1.7
+# Test-only AcmeSim stack image (tool server, issuer, approver, and key init).
+# Never shipped in the broker image (enforced by internal/archcheck).
+
+FROM golang:1.27-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/acmesim ./cmd/acmesim \
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/acmesim-issuer ./cmd/acmesim-issuer \
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/acmesim-approver ./cmd/acmesim-approver \
+ && CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/zt-bench ./cmd/zt-bench
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+COPY --from=build /out/acmesim /usr/local/bin/acmesim
+COPY --from=build /out/acmesim-issuer /usr/local/bin/acmesim-issuer
+COPY --from=build /out/acmesim-approver /usr/local/bin/acmesim-approver
+COPY --from=build /out/zt-bench /usr/local/bin/zt-bench
+COPY sim/data /opt/acmesim/data
+COPY policy/acme.yaml /opt/acmesim/policy/acme.yaml
+WORKDIR /opt/acmesim

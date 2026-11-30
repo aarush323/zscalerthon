@@ -1,0 +1,242 @@
+[
+  {
+    "id": "LED-0001",
+    "date": "2026-01-01",
+    "account": "4000-REVENUE",
+    "description": "Settlement with Northwind Supplies",
+    "debit": 4970,
+    "credit": 7573,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0002",
+    "date": "2026-01-02",
+    "account": "5000-OPEX",
+    "description": "Settlement with Contoso Logistics",
+    "debit": 1480,
+    "credit": 5993,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0003",
+    "date": "2026-01-03",
+    "account": "6000-PAYROLL",
+    "description": "Settlement with Fabrikam Cloud",
+    "debit": 5652,
+    "credit": 8316,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0004",
+    "date": "2026-01-04",
+    "account": "7000-VENDORS",
+    "description": "Settlement with Tailspin Catering",
+    "debit": 3217,
+    "credit": 775,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0005",
+    "date": "2026-01-05",
+    "account": "4000-REVENUE",
+    "description": "Settlement with Litware Facilities",
+    "debit": 1792,
+    "credit": 5146,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0006",
+    "date": "2026-01-06",
+    "account": "5000-OPEX",
+    "description": "Settlement with Adatum Consulting",
+    "debit": 6590,
+    "credit": 5087,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0007",
+    "date": "2026-01-07",
+    "account": "6000-PAYROLL",
+    "description": "Settlement with Woodgrove Hardware",
+    "debit": 8379,
+    "credit": 3968,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0008",
+    "date": "2026-01-08",
+    "account": "7000-VENDORS",
+    "description": "Settlement with Proseware Printing",
+    "debit": 3970,
+    "credit": 871,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0009",
+    "date": "2026-01-09",
+    "account": "4000-REVENUE",
+    "description": "Settlement with Northwind Supplies",
+    "debit": 4965,
+    "credit": 8907,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0010",
+    "date": "2026-01-10",
+    "account": "5000-OPEX",
+    "description": "Settlement with Contoso Logistics",
+    "debit": 1083,
+    "credit": 4391,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0011",
+    "date": "2026-01-11",
+    "account": "6000-PAYROLL",
+    "description": "Settlement with Fabrikam Cloud",
+    "debit": 3909,
+    "credit": 1282,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0012",
+    "date": "2026-01-12",
+    "account": "7000-VENDORS",
+    "description": "Settlement with Tailspin Catering",
+    "debit": 3093,
+    "credit": 5104,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0013",
+    "date": "2026-01-13",
+    "account": "4000-REVENUE",
+    "description": "Settlement with Litware Facilities",
+    "debit": 3315,
+    "credit": 6200,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0014",
+    "date": "2026-01-14",
+    "account": "5000-OPEX",
+    "description": "Settlement with Adatum Consulting",
+    "debit": 953,
+    "credit": 770,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0015",
+    "date": "2026-01-15",
+    "account": "6000-PAYROLL",
+    "description": "Settlement with Woodgrove Hardware",
+    "debit": 1426,
+    "credit": 7063,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0016",
+    "date": "2026-01-16",
+    "account": "7000-VENDORS",
+    "description": "Settlement with Proseware Printing",
+    "debit": 6073,
+    "credit": 206,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0017",
+    "date": "2026-01-17",
+    "account": "4000-REVENUE",
+    "description": "Settlement with Northwind Supplies",
+    "debit": 7940,
+    "credit": 2652,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0018",
+    "date": "2026-01-18",
+    "account": "5000-OPEX",
+    "description": "Settlement with Contoso Logistics",
+    "debit": 378,
+    "credit": 5852,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0019",
+    "date": "2026-01-19",
+    "account": "6000-PAYROLL",
+    "description": "Settlement with Fabrikam Cloud",
+    "debit": 1332,
+    "credit": 2472,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0020",
+    "date": "2026-01-20",
+    "account": "7000-VENDORS",
+    "description": "Settlement with Tailspin Catering",
+    "debit": 1497,
+    "credit": 7113,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0021",
+    "date": "2026-01-21",
+    "account": "4000-REVENUE",
+    "description": "Settlement with Litware Facilities",
+    "debit": 3813,
+    "credit": 7813,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0022",
+    "date": "2026-01-22",
+    "account": "5000-OPEX",
+    "description": "Settlement with Adatum Consulting",
+    "debit": 2987,
+    "credit": 4424,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0023",
+    "date": "2026-01-23",
+    "account": "6000-PAYROLL",
+    "description": "Settlement with Woodgrove Hardware",
+    "debit": 7975,
+    "credit": 970,
+    "currency": "USD",
+    "classification": "Confidential"
+  },
+  {
+    "id": "LED-0024",
+    "date": "2026-01-24",
+    "account": "7000-VENDORS",
+    "description": "Settlement with Proseware Printing",
+    "debit": 7672,
+    "credit": 6599,
+    "currency": "USD",
+    "classification": "Confidential"
+  }
+]

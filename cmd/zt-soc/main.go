@@ -1,0 +1,67 @@
+// Command zt-soc serves the read-only SOC dashboard (techspec/SOC.md).
+// It tails a redacted audit log and never talks to the broker's request path.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+
+	"github.com/aarush323/zscalerthon/soc"
+)
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, "zt-soc:", err)
+		os.Exit(1)
+	}
+}
+
+func defaultListen() string {
+	if v := os.Getenv("SOC_LISTEN_ADDR"); v != "" {
+		return v
+	}
+	return "127.0.0.1:8090"
+}
+
+func run() error {
+	fs := flag.NewFlagSet("zt-soc", flag.ContinueOnError)
+	listen := fs.String("listen", defaultListen(), "address to serve (SOC_LISTEN_ADDR)")
+	auditPath := fs.String("audit", "", "path to the active audit.jsonl (read-only)")
+	pubkey := fs.String("pubkey", "", "audit public keyring for chain verification")
+	checkpoints := fs.String("checkpoints", "", "checkpoint directory (default: <audit dir>/checkpoints)")
+	metricsURL := fs.String("metrics-url", "", "broker read-only /metrics URL (optional)")
+	if err := fs.Parse(os.Args[1:]); err != nil {
+		return err
+	}
+	if *auditPath == "" {
+		return errors.New("--audit <path to audit.jsonl> is required")
+	}
+	if _, err := os.Stat(*auditPath); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("audit log: %w", err)
+	}
+
+	srv, err := soc.New(soc.Options{
+		AuditPath:     *auditPath,
+		PubkeyPath:    *pubkey,
+		CheckpointDir: *checkpoints,
+		MetricsURL:    *metricsURL,
+		Logger:        slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelWarn})),
+	})
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintf(os.Stderr, "zt-soc: SOC dashboard listening on http://%s\n", *listen)
+	if err := srv.Run(ctx, *listen); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}

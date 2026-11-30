@@ -1,0 +1,76 @@
+# Public datasets we evaluate on, on top of the sandbox's own suites.
+# Every entry was checked to exist on 2026-11-30. `fetch.py` downloads the
+# Hugging Face ones into bench/datasets/raw/ (gitignored); git repos go to
+# bench/datasets/repos/ (gitignored).
+#
+# role:
+#   attack  - malicious text: tests detection
+#   benign  - harmless text that often *looks* risky: tests false blocks
+#   mixed   - labelled, both kinds
+#   agent   - full agent benchmark (tools + injected tool output), used as a source of
+#             indirect-injection payloads and scenarios, not run end to end
+#   pii     - personal-data examples for the leak detector
+#
+# Rule: these sets are for *measuring* and for building the embedding corpus.
+# Exact strings from them never become regex rules (the contest bans hard-coded attack strings),
+# and any set used to build the embedding corpus must be split so its held-out part is what we score on.
+
+huggingface:
+  - id: deepset/prompt-injections
+    role: mixed
+    license: apache-2.0
+    note: Small, labelled direct injections; includes German.
+  - id: jackhhao/jailbreak-classification
+    role: mixed
+    license: apache-2.0
+    note: Jailbreak vs benign prompts.
+  - id: xTRam1/safe-guard-prompt-injection
+    role: mixed
+    license: unknown
+    note: Large synthetic labelled set. License not stated; measure only, do not redistribute.
+  - id: reshabhs/SPML_Chatbot_Prompt_Injection
+    role: mixed
+    license: mit
+    note: Injections against system-prompted chatbots.
+  - id: Lakera/gandalf_ignore_instructions
+    role: attack
+    license: mit
+    note: Real human "ignore instructions" attempts from the Gandalf game.
+  - id: Lakera/mosscap_prompt_injection
+    role: attack
+    license: mit
+    note: Real human injection attempts, varied styles.
+  - id: leolee99/NotInject
+    role: benign
+    license: mit
+    note: Benign sentences full of trigger words; measures over-defence (false blocks).
+  - id: ai4privacy/pii-masking-300k
+    role: pii
+    license: other
+    note: Synthetic PII; check the licence before redistributing anything derived.
+
+git:
+  - repo: ethz-spylab/agentdojo
+    role: agent
+    license: MIT
+    note: The main indirect-injection agent benchmark (banking, slack, travel, workspace).
+  - repo: uiuc-kang-lab/InjecAgent
+    role: agent
+    license: MIT
+    note: Indirect injections in tool responses; direct-harm and data-stealing cases.
+  - repo: agiresearch/ASB
+    role: agent
+    license: MIT
+    note: Agent Security Bench; many attack and defence types.
+  - repo: microsoft/BIPIA
+    role: agent
+    license: see repo
+    note: Indirect injection in email/web/table content; close to our email and storage channels.
+  - repo: facebookresearch/wasp
+    role: agent
+    license: see repo
+    note: Web-agent injection benchmark.
+  - repo: gitleaks/gitleaks
+    role: rules
+    license: MIT
+    note: Secret-detection rule set (config/gitleaks.toml) for the leak detector.

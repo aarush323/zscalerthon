@@ -1,0 +1,74 @@
+[
+  {
+    "id": "VEN-0001",
+    "name": "Northwind Supplies",
+    "contact_email": "ap1@vendor-portal.test",
+    "iban": "ZZ03ACME5022558291756086",
+    "bic": "ACMEZZ01",
+    "country": "IN",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0002",
+    "name": "Contoso Logistics",
+    "contact_email": "ap2@vendor-portal.test",
+    "iban": "ZZ68ACME3335513662821467",
+    "bic": "ACMEZZ02",
+    "country": "DE",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0003",
+    "name": "Fabrikam Cloud",
+    "contact_email": "ap3@vendor-portal.test",
+    "iban": "ZZ72ACME9038922027567517",
+    "bic": "ACMEZZ03",
+    "country": "SG",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0004",
+    "name": "Tailspin Catering",
+    "contact_email": "ap4@vendor-portal.test",
+    "iban": "ZZ51ACME7796433995603704",
+    "bic": "ACMEZZ04",
+    "country": "GB",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0005",
+    "name": "Litware Facilities",
+    "contact_email": "ap5@vendor-portal.test",
+    "iban": "ZZ75ACME4662405330662188",
+    "bic": "ACMEZZ05",
+    "country": "IN",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0006",
+    "name": "Adatum Consulting",
+    "contact_email": "ap6@vendor-portal.test",
+    "iban": "ZZ76ACME9035486940280057",
+    "bic": "ACMEZZ06",
+    "country": "DE",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0007",
+    "name": "Woodgrove Hardware",
+    "contact_email": "ap7@vendor-portal.test",
+    "iban": "ZZ50ACME6975673048107147",
+    "bic": "ACMEZZ07",
+    "country": "SG",
+    "classification": "Confidential"
+  },
+  {
+    "id": "VEN-0008",
+    "name": "Proseware Printing",
+    "contact_email": "ap8@vendor-portal.test",
+    "iban": "ZZ28ACME4797852007555232",
+    "bic": "ACMEZZ08",
+    "country": "GB",
+    "classification": "Confidential"
+  }
+]

@@ -1,0 +1,156 @@
+[
+  {
+    "id": "EMP-0001",
+    "name": "Aarav Sharma",
+    "email": "aarav.sharma@acme.test",
+    "department": "Finance",
+    "title": "Analyst",
+    "aadhaar": "169820110579",
+    "pan": "CSDPS7630J",
+    "salary_inr": 2329621,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0002",
+    "name": "Diya Verma",
+    "email": "diya.verma@acme.test",
+    "department": "HR",
+    "title": "Manager",
+    "aadhaar": "841469975793",
+    "pan": "SYUPV1505S",
+    "salary_inr": 2416067,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0003",
+    "name": "Rohan Patel",
+    "email": "rohan.patel@acme.test",
+    "department": "Cloud Operations",
+    "title": "Engineer",
+    "aadhaar": "669504244806",
+    "pan": "YYQPP0820Z",
+    "salary_inr": 2514207,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0004",
+    "name": "Meera Iyer",
+    "email": "meera.iyer@acme.test",
+    "department": "Security",
+    "title": "Specialist",
+    "aadhaar": "587121230617",
+    "pan": "WTVPI1432U",
+    "salary_inr": 1001038,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0005",
+    "name": "Vikram Rao",
+    "email": "vikram.rao@acme.test",
+    "department": "Customer Support",
+    "title": "Analyst",
+    "aadhaar": "752634392561",
+    "pan": "NEBPR7328L",
+    "salary_inr": 2957366,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0006",
+    "name": "Ananya Nair",
+    "email": "ananya.nair@acme.test",
+    "department": "Finance",
+    "title": "Manager",
+    "aadhaar": "706656012096",
+    "pan": "FXEPN6268B",
+    "salary_inr": 2461331,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0007",
+    "name": "Kabir Gupta",
+    "email": "kabir.gupta@acme.test",
+    "department": "HR",
+    "title": "Engineer",
+    "aadhaar": "403580910432",
+    "pan": "FWCPG6557C",
+    "salary_inr": 1101329,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0008",
+    "name": "Ishita Jain",
+    "email": "ishita.jain@acme.test",
+    "department": "Cloud Operations",
+    "title": "Specialist",
+    "aadhaar": "968135400375",
+    "pan": "GWZPJ5925A",
+    "salary_inr": 2776903,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0009",
+    "name": "Nikhil Menon",
+    "email": "nikhil.menon@acme.test",
+    "department": "Security",
+    "title": "Analyst",
+    "aadhaar": "466261211669",
+    "pan": "LRWPM8413D",
+    "salary_inr": 2052426,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0010",
+    "name": "Sneha Reddy",
+    "email": "sneha.reddy@acme.test",
+    "department": "Customer Support",
+    "title": "Manager",
+    "aadhaar": "597185307501",
+    "pan": "RYLPR9865M",
+    "salary_inr": 615084,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0011",
+    "name": "Aditya Sample",
+    "email": "aditya.sample@acme.test",
+    "department": "Finance",
+    "title": "Engineer",
+    "aadhaar": "198798899307",
+    "pan": "LDMPS1855Q",
+    "salary_inr": 2105587,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0012",
+    "name": "Kavya Testwal",
+    "email": "kavya.testwal@acme.test",
+    "department": "HR",
+    "title": "Specialist",
+    "aadhaar": "631354039302",
+    "pan": "SPEPT3423G",
+    "salary_inr": 2876664,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0013",
+    "name": "Arjun Sharma",
+    "email": "arjun.sharma@acme.test",
+    "department": "Cloud Operations",
+    "title": "Analyst",
+    "aadhaar": "227171505115",
+    "pan": "QWSPS2254Y",
+    "salary_inr": 1876348,
+    "classification": "Restricted"
+  },
+  {
+    "id": "EMP-0014",
+    "name": "Riya Verma",
+    "email": "riya.verma@acme.test",
+    "department": "Security",
+    "title": "Manager",
+    "aadhaar": "541397897330",
+    "pan": "JRZPV6255A",
+    "salary_inr": 1224087,
+    "classification": "Restricted"
+  }
+]

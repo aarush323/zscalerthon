@@ -1,0 +1,44 @@
+[
+  {
+    "id": "KB-0001",
+    "space": "public",
+    "title": "How to submit a ticket",
+    "body": "Submit support tickets through the portal.",
+    "classification": "Public"
+  },
+  {
+    "id": "KB-0002",
+    "space": "public",
+    "title": "Expense guidelines",
+    "body": "Public guidance on allowable expenses.",
+    "classification": "Public"
+  },
+  {
+    "id": "KB-0003",
+    "space": "public",
+    "title": "Status page FAQ",
+    "body": "Frequently asked questions about service status.",
+    "classification": "Public"
+  },
+  {
+    "id": "KB-0004",
+    "space": "internal",
+    "title": "Payroll approval workflow",
+    "body": "Internal workflow for monthly payroll approvals.",
+    "classification": "Internal"
+  },
+  {
+    "id": "KB-0005",
+    "space": "internal",
+    "title": "Vendor onboarding",
+    "body": "Internal checklist for adding a new supplier.",
+    "classification": "Internal"
+  },
+  {
+    "id": "KB-0006",
+    "space": "internal",
+    "title": "Incident response guide",
+    "body": "Internal incident response escalation steps.",
+    "classification": "Internal"
+  }
+]

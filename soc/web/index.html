@@ -1,0 +1,854 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>ZeroTrust SOC — live security operations</title>
+<style>
+  :root {
+    --bg: #f3f5f9;
+    --panel: #ffffff;
+    --panel-alt: #f8fafc;
+    --ink: #17202e;
+    --muted: #667085;
+    --faint: #98a2b3;
+    --line: #e4e8ef;
+    --accent: #2563eb;
+    --accent-soft: #eef4ff;
+    --allow: #0d9a6b;
+    --monitor: #d97706;
+    --step: #7c3aed;
+    --block: #dc2626;
+    --info: #64748b;
+    --ok: #0d9a6b;
+    --bad: #dc2626;
+    --warn: #d97706;
+    --chip: #f1f5f9;
+    --shadow: 0 1px 2px rgba(16,24,40,.05), 0 10px 28px rgba(16,24,40,.045);
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0c1119;
+      --panel: #151c27;
+      --panel-alt: #1b2431;
+      --ink: #e7ecf4;
+      --muted: #98a5b8;
+      --faint: #6b798e;
+      --line: #273244;
+      --accent: #6aa1ff;
+      --accent-soft: #1c2b45;
+      --allow: #34d399;
+      --monitor: #fbbf24;
+      --step: #a78bfa;
+      --block: #f87171;
+      --info: #94a3b8;
+      --ok: #34d399;
+      --bad: #f87171;
+      --warn: #fbbf24;
+      --chip: #202b3a;
+      --shadow: 0 1px 2px rgba(0,0,0,.25), 0 12px 32px rgba(0,0,0,.22);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0c1119;
+    --panel: #151c27;
+    --panel-alt: #1b2431;
+    --ink: #e7ecf4;
+    --muted: #98a5b8;
+    --faint: #6b798e;
+    --line: #273244;
+    --accent: #6aa1ff;
+    --accent-soft: #1c2b45;
+    --allow: #34d399;
+    --monitor: #fbbf24;
+    --step: #a78bfa;
+    --block: #f87171;
+    --info: #94a3b8;
+    --ok: #34d399;
+    --bad: #f87171;
+    --warn: #fbbf24;
+    --chip: #202b3a;
+    --shadow: 0 1px 2px rgba(0,0,0,.25), 0 12px 32px rgba(0,0,0,.22);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; cursor: pointer; }
+  .topbar {
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
+    padding: 14px 22px; background: var(--panel); border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; z-index: 20;
+  }
+  .brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  .brand-mark {
+    width: 38px; height: 38px; border-radius: 10px; flex: none;
+    display: grid; place-items: center; background: var(--accent-soft); color: var(--accent);
+  }
+  .brand h1 { font-size: 17px; margin: 0; letter-spacing: -.2px; font-weight: 700; }
+  .brand p { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+  .top-spacer { flex: 1 1 auto; }
+  .stream, .clock, .theme-btn {
+    display: inline-flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted);
+    background: var(--panel-alt); border: 1px solid var(--line); border-radius: 999px; padding: 6px 11px;
+  }
+  .clock { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .theme-btn { color: var(--ink); }
+  .theme-btn:hover { border-color: var(--accent); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+  .dot.live { background: var(--ok); box-shadow: 0 0 0 4px color-mix(in srgb, var(--ok) 16%, transparent); }
+  .dot.off { background: var(--bad); }
+
+  main { padding: 18px 22px 28px; max-width: 1740px; margin: 0 auto; }
+  .kpis { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 14px; margin-bottom: 16px; }
+  .kpi {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    padding: 13px 16px; box-shadow: var(--shadow); min-width: 0;
+  }
+  .kpi .label { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+  .kpi .value { font-size: 25px; font-weight: 700; letter-spacing: -.6px; margin-top: 3px; font-variant-numeric: tabular-nums; }
+  .kpi .sub { font-size: 11px; color: var(--faint); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .grid {
+    display: grid; gap: 16px; align-items: start;
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+    grid-template-areas:
+      "feed integrity"
+      "feed outcomes"
+      "trust threat"
+      "trust policy"
+      "latency quarantine";
+  }
+  .panel {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: var(--shadow); overflow: hidden; min-width: 0;
+  }
+  .panel-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 15px; border-bottom: 1px solid var(--line); background: var(--panel-alt);
+  }
+  .panel-head h2 { margin: 0; font-size: 13px; font-weight: 700; letter-spacing: .01em; }
+  .panel-head .hint { font-size: 11px; color: var(--muted); }
+  .panel-body { padding: 12px 15px 15px; }
+  .feed { grid-area: feed; }
+  .integrity { grid-area: integrity; }
+  .outcomes { grid-area: outcomes; }
+  .trust { grid-area: trust; }
+  .threat { grid-area: threat; }
+  .policy { grid-area: policy; }
+  .latency { grid-area: latency; }
+  .quarantine { grid-area: quarantine; }
+
+  /* feed */
+  .feed-head, .feed-row {
+    display: grid; grid-template-columns: 62px minmax(90px,1fr) minmax(90px,1fr) 104px minmax(80px,1fr) 54px 88px;
+    gap: 8px; align-items: center;
+  }
+  .feed-head { font-size: 10px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); font-weight: 700; padding: 0 15px 8px; }
+  .feed-list { max-height: 690px; overflow-y: auto; }
+  .feed-row {
+    width: 100%; padding: 8px 15px; border: 0; border-top: 1px solid var(--line);
+    border-left: 3px solid transparent; background: transparent; color: var(--ink);
+    text-align: left; font-size: 12px;
+  }
+  .feed-row:hover, .feed-row:focus-visible { background: var(--panel-alt); outline: none; border-left-color: var(--accent); }
+  .feed-row .cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .muted { color: var(--muted); }
+  .badge {
+    display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 10px; font-weight: 700; letter-spacing: .03em; padding: 3px 7px; border-radius: 5px;
+    background: var(--chip); color: var(--info);
+  }
+  .badge.allow { color: var(--allow); background: color-mix(in srgb, var(--allow) 13%, transparent); }
+  .badge.monitor { color: var(--monitor); background: color-mix(in srgb, var(--monitor) 14%, transparent); }
+  .badge.step { color: var(--step); background: color-mix(in srgb, var(--step) 13%, transparent); }
+  .badge.block { color: var(--block); background: color-mix(in srgb, var(--block) 13%, transparent); }
+  .risk { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .risk.high { color: var(--block); }
+  .risk.mid { color: var(--monitor); }
+  .empty { color: var(--muted); font-size: 12px; padding: 22px 8px; text-align: center; }
+
+  /* integrity */
+  .integrity-state { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+  .integrity-lamp { width: 14px; height: 14px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 5px color-mix(in srgb, var(--ok) 14%, transparent); flex: none; }
+  .integrity-lamp.bad { background: var(--bad); box-shadow: 0 0 0 5px color-mix(in srgb, var(--bad) 14%, transparent); }
+  .integrity-lamp.unknown { background: var(--warn); box-shadow: 0 0 0 5px color-mix(in srgb, var(--warn) 14%, transparent); }
+  .integrity-state strong { font-size: 18px; letter-spacing: -.3px; }
+  .integrity-state small { display: block; color: var(--muted); font-size: 11px; }
+  .tamper {
+    border: 1px solid color-mix(in srgb, var(--bad) 45%, var(--line));
+    background: color-mix(in srgb, var(--bad) 9%, var(--panel)); color: var(--bad);
+    border-radius: 8px; padding: 9px 11px; font-size: 12px; margin-bottom: 12px; font-weight: 600;
+  }
+  .kv { display: grid; grid-template-columns: minmax(110px, 1fr) auto; gap: 6px 12px; font-size: 12px; }
+  .kv dt { color: var(--muted); }
+  .kv dd { margin: 0; text-align: right; font-family: var(--mono); font-size: 11px; max-width: 62%; overflow-wrap: anywhere; }
+  .yes { color: var(--ok); font-weight: 700; }
+  .no { color: var(--bad); font-weight: 700; }
+
+  /* charts */
+  .chart { width: 100%; height: auto; display: block; overflow: visible; }
+  .chart text { font-family: ui-sans-serif, system-ui, sans-serif; fill: var(--muted); font-size: 10px; }
+  .chart .axis { stroke: var(--line); stroke-width: 1; }
+  .chart .gridline { stroke: var(--line); stroke-width: 1; stroke-dasharray: 3 4; }
+  .chart .band-hi { fill: color-mix(in srgb, var(--allow) 7%, transparent); }
+  .chart .band-norm { fill: color-mix(in srgb, var(--accent) 5%, transparent); }
+  .chart .band-low { fill: color-mix(in srgb, var(--warn) 7%, transparent); }
+  .chart .band-quar { fill: color-mix(in srgb, var(--block) 7%, transparent); }
+  .legend { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; font-size: 11px; color: var(--muted); }
+  .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+  .window-title { font-size: 11px; font-weight: 700; color: var(--muted); margin: 12px 0 4px; text-transform: uppercase; letter-spacing: .06em; }
+  .window-title:first-child { margin-top: 0; }
+
+  /* lists */
+  .list { display: flex; flex-direction: column; gap: 0; }
+  .list-row { padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+  .list-row:last-child { border-bottom: 0; }
+  .list-row .top { display: flex; justify-content: space-between; gap: 8px; }
+  .list-row .top b { font-weight: 600; }
+  .list-row .meta { color: var(--muted); font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+  .hash { font-family: var(--mono); font-size: 11px; color: var(--accent); overflow-wrap: anywhere; }
+  .tag { font-size: 10px; padding: 2px 6px; border-radius: 4px; background: var(--chip); color: var(--muted); margin-left: 6px; }
+
+  /* latency table */
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { text-align: left; padding: 6px 4px; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .bar { display: block; height: 6px; border-radius: 3px; background: var(--accent); min-width: 2px; }
+
+  /* detail drawer */
+  .scrim { position: fixed; inset: 0; background: rgba(8,14,24,.42); z-index: 40; }
+  .scrim[hidden] { display: none; }
+  .detail {
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); z-index: 41;
+    background: var(--panel); border-left: 1px solid var(--line); box-shadow: -16px 0 40px rgba(0,0,0,.18);
+    overflow-y: auto; padding: 18px 20px 40px;
+  }
+  .detail[hidden] { display: none; }
+  .detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+  .detail h2 { margin: 0; font-size: 17px; }
+  .detail h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); margin: 18px 0 8px; }
+  .close-btn { border: 1px solid var(--line); background: var(--panel-alt); color: var(--ink); border-radius: 7px; padding: 4px 10px; }
+  .detail-card { background: var(--panel-alt); border: 1px solid var(--line); border-radius: 9px; padding: 11px 13px; font-size: 12px; }
+  .trust-flow { display: flex; align-items: center; gap: 12px; font-family: var(--mono); font-size: 15px; }
+  .trust-flow .arrow { color: var(--faint); }
+  .sig { border-left: 3px solid var(--line); padding: 2px 0 2px 11px; margin-bottom: 12px; }
+  .sig .sig-top { display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 12px; }
+  .sig .sig-meta { color: var(--muted); font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+  .pill { font-size: 10px; padding: 2px 6px; border-radius: 4px; background: var(--chip); color: var(--muted); margin-right: 4px; }
+  .footer { max-width: 1740px; margin: 0 auto; padding: 0 22px 26px; color: var(--faint); font-size: 11px; }
+
+  @media (max-width: 1120px) {
+    .kpis { grid-template-columns: repeat(2, minmax(0,1fr)); }
+    .grid { grid-template-columns: 1fr; grid-template-areas: "feed" "integrity" "outcomes" "trust" "threat" "policy" "latency" "quarantine"; }
+    .feed-list { max-height: 520px; }
+  }
+  @media (max-width: 620px) {
+    .topbar { padding: 12px 14px; }
+    main { padding: 14px 12px 20px; }
+    .kpis { grid-template-columns: 1fr 1fr; gap: 10px; }
+    .feed-head { display: none; }
+    .feed-row { grid-template-columns: 56px 1fr 84px; }
+    .feed-row .hide-sm { display: none; }
+    .clock { display: none; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <div class="brand-mark" aria-hidden="true">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M12 2.5 20 6v6.2c0 4.5-3.1 7.9-8 9.3-4.9-1.4-8-4.8-8-9.3V6l8-3.5Z"/>
+        <path d="m8.6 12.1 2.2 2.2 4.7-4.7"/>
+      </svg>
+    </div>
+    <div>
+      <h1>ZeroTrust SOC</h1>
+      <p>Security operations · read-only broker telemetry</p>
+    </div>
+  </div>
+  <div class="top-spacer"></div>
+  <span class="stream"><span id="streamDot" class="dot"></span><span id="streamText">connecting…</span></span>
+  <span class="clock" id="clock">--:--:-- UTC</span>
+  <button class="theme-btn" id="themeBtn" type="button" aria-label="Toggle colour theme">◐ Theme</button>
+</header>
+
+<main>
+  <section class="kpis" aria-label="Key figures">
+    <div class="kpi"><div class="label">Audit head</div><div class="value" id="kpiHead">—</div><div class="sub" id="kpiHeadSub">sequence</div></div>
+    <div class="kpi"><div class="label">Decisions · 5 min</div><div class="value" id="kpiDecisions">0</div><div class="sub" id="kpiDecisionsSub">all agents</div></div>
+    <div class="kpi"><div class="label">Chain status</div><div class="value" id="kpiChain">—</div><div class="sub" id="kpiChainSub">verified up to seq —</div></div>
+    <div class="kpi"><div class="label">Quarantined results</div><div class="value" id="kpiQuarantine">0</div><div class="sub">hashed only · no content shown</div></div>
+  </section>
+
+  <div class="grid">
+    <section class="panel feed" aria-labelledby="feedTitle">
+      <div class="panel-head">
+        <h2 id="feedTitle">Live decision feed</h2>
+        <span class="hint">click a row for the full explanation</span>
+      </div>
+      <div class="feed-head" aria-hidden="true">
+        <span>Time</span><span>Agent</span><span>Tool</span><span>Decision</span><span>Top signal</span><span>Risk</span><span>Action</span>
+      </div>
+      <div class="feed-list" id="feedList"><div class="empty">Waiting for audit records…</div></div>
+    </section>
+
+    <section class="panel integrity" aria-labelledby="integrityTitle">
+      <div class="panel-head"><h2 id="integrityTitle">Audit integrity</h2><span class="hint" id="integrityChecked">—</span></div>
+      <div class="panel-body">
+        <div class="integrity-state">
+          <span class="integrity-lamp" id="integrityLamp"></span>
+          <div><strong id="integrityStatus">UNVERIFIED</strong><small id="integrityDetail">waiting for first verification</small></div>
+        </div>
+        <div id="tamperBox" class="tamper" hidden></div>
+        <dl class="kv">
+          <dt>Verified up to seq</dt><dd id="intVerified">—</dd>
+          <dt>Log head seq</dt><dd id="intHead">—</dd>
+          <dt>Records checked</dt><dd id="intRecords">—</dd>
+          <dt>Last checkpoint</dt><dd id="intCheckpoint">—</dd>
+          <dt>Signer</dt><dd id="intSigner">—</dd>
+          <dt>Witness cosigned</dt><dd id="intWitness">no</dd>
+          <dt>Checkpoints verified</dt><dd id="intCheckpoints">—</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="panel outcomes" aria-labelledby="outcomeTitle">
+      <div class="panel-head"><h2 id="outcomeTitle">Outcome mix</h2><span class="hint">per agent · last 5 / 60 min</span></div>
+      <div class="panel-body" id="outcomeBody"><div class="empty">No decisions yet.</div></div>
+      <div class="panel-body" style="padding-top:0">
+        <div class="legend">
+          <span><i style="background:var(--allow)"></i>ALLOW</span>
+          <span><i style="background:var(--monitor)"></i>MONITOR</span>
+          <span><i style="background:var(--step)"></i>STEP-UP</span>
+          <span><i style="background:var(--block)"></i>BLOCK</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel trust" aria-labelledby="trustTitle">
+      <div class="panel-head"><h2 id="trustTitle">Trust per agent</h2><span class="hint">annotated where trust moved</span></div>
+      <div class="panel-body">
+        <div id="trustChart"><div class="empty">No trust observations yet.</div></div>
+        <div class="legend" id="trustLegend"></div>
+      </div>
+    </section>
+
+    <section class="panel threat" aria-labelledby="threatTitle">
+      <div class="panel-head"><h2 id="threatTitle">Threat map</h2><span class="hint" id="threatTotal">signal family × agent</span></div>
+      <div class="panel-body" id="threatBody"><div class="empty">No signals recorded.</div></div>
+    </section>
+
+    <section class="panel policy" aria-labelledby="policyTitle">
+      <div class="panel-head"><h2 id="policyTitle">Policy</h2><span class="hint" id="policyReloadHint">—</span></div>
+      <div class="panel-body" id="policyBody"><div class="empty">No policy snapshot yet.</div></div>
+    </section>
+
+    <section class="panel latency" aria-labelledby="latencyTitle">
+      <div class="panel-head"><h2 id="latencyTitle">Latency</h2><span class="hint" id="latencyHint">broker /metrics</span></div>
+      <div class="panel-body" id="latencyBody"><div class="empty">No metrics endpoint configured.</div></div>
+    </section>
+
+    <section class="panel quarantine" aria-labelledby="quarTitle">
+      <div class="panel-head"><h2 id="quarTitle">Quarantine</h2><span class="hint">hash and reason only</span></div>
+      <div class="panel-body" id="quarBody"><div class="empty">Nothing quarantined.</div></div>
+    </section>
+  </div>
+</main>
+
+<footer class="footer">Read-only projection of redacted audit fields — no arguments, results, tokens or secrets are rendered. Integrity is checked every 5 s with the same verifier as <span class="mono">zt-verify</span>.</footer>
+
+<div class="scrim" id="scrim" hidden></div>
+<aside class="detail" id="detail" role="dialog" aria-modal="true" aria-labelledby="detailTitle" hidden>
+  <div class="detail-head">
+    <div><h2 id="detailTitle">Decision detail</h2><div class="muted mono" id="detailMeta" style="font-size:11px"></div></div>
+    <button class="close-btn" id="closeDetail" type="button" aria-label="Close detail">Close</button>
+  </div>
+  <div id="detailBody"></div>
+</aside>
+
+<script>
+(function () {
+  "use strict";
+  var SVG_NS = "http://www.w3.org/2000/svg";
+  var palette = ["#2563eb", "#0d9a6b", "#d97706", "#7c3aed", "#dc2626", "#0891b2", "#be185d", "#65a30d"];
+  var liveEvents = new Map();
+  var lastSummary = null;
+
+  function byId(id) { return document.getElementById(id); }
+  function clear(node) { while (node.firstChild) node.removeChild(node.firstChild); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function svgEl(tag, attrs, text) {
+    var n = document.createElementNS(SVG_NS, tag);
+    if (attrs) for (var k in attrs) if (Object.prototype.hasOwnProperty.call(attrs, k)) n.setAttribute(k, String(attrs[k]));
+    if (text !== undefined && text !== null) n.textContent = String(text);
+    return n;
+  }
+  function empty(node, message) { clear(node); node.appendChild(el("div", "empty", message)); }
+  function hhmmss(ts) {
+    if (!ts) return "--:--:--";
+    var d = new Date(ts);
+    return isNaN(d.getTime()) ? "--:--:--" : d.toISOString().slice(11, 19);
+  }
+  function shortHash(h) { return h && h.length > 18 ? h.slice(0, 10) + "…" + h.slice(-6) : (h || "—"); }
+  function cssVar(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function pct(n) { return (Number(n || 0) / 10).toFixed(1) + "%"; }
+  function decisionClass(decision) {
+    if (decision === "ALLOW") return "allow";
+    if (decision === "ALLOW_WITH_MONITORING") return "monitor";
+    if (decision === "STEP_UP_VALIDATION") return "step";
+    if (decision === "BLOCK") return "block";
+    return "";
+  }
+  function decisionLabel(decision) {
+    return { ALLOW: "ALLOW", ALLOW_WITH_MONITORING: "MONITOR", STEP_UP_VALIDATION: "STEP-UP", BLOCK: "BLOCK" }[decision] || (decision || "INFO");
+  }
+
+  /* ---------- key figures ---------- */
+  function renderKpis(s) {
+    byId("kpiHead").textContent = s.head_seq ? "#" + s.head_seq : "—";
+    byId("kpiHeadSub").textContent = s.record_count + " records in view";
+    var w = s.windows && s.windows[0] ? s.windows[0].total : { allow: 0, monitor: 0, step_up: 0, block: 0, info: 0 };
+    var total = (w.allow || 0) + (w.monitor || 0) + (w.step_up || 0) + (w.block || 0) + (w.info || 0);
+    byId("kpiDecisions").textContent = total;
+    byId("kpiDecisionsSub").textContent = (w.block || 0) + " blocked · " + (w.step_up || 0) + " step-up";
+    var i = s.integrity || {};
+    var ok = i.status === "OK";
+    byId("kpiChain").textContent = i.status || "—";
+    byId("kpiChain").style.color = ok ? "var(--ok)" : "var(--bad)";
+    byId("kpiChainSub").textContent = "verified up to seq " + (i.verified_seq || 0);
+    byId("kpiQuarantine").textContent = (s.quarantine || []).length;
+  }
+
+  /* ---------- feed ---------- */
+  function makeRow(ev) {
+    var row = el("button", "feed-row");
+    row.type = "button";
+    row.setAttribute("aria-label", "Decision " + ev.seq + " for " + (ev.agent || "unknown"));
+    row.appendChild(el("span", "cell mono muted", hhmmss(ev.ts)));
+    row.appendChild(el("span", "cell", ev.agent || "—"));
+    row.appendChild(el("span", "cell", ev.tool || ev.kind || "—"));
+    var badgeCell = el("span", "cell");
+    badgeCell.appendChild(el("span", "badge " + decisionClass(ev.decision), decisionLabel(ev.decision)));
+    row.appendChild(badgeCell);
+    row.appendChild(el("span", "cell mono", ev.top_signal || "—"));
+    var risk = el("span", "cell risk " + (ev.risk_milli >= 700 ? "high" : ev.risk_milli >= 400 ? "mid" : ""), pct(ev.risk_milli));
+    row.appendChild(risk);
+    var action = ev.response_action || (ev.quarantined ? "withheld" : ev.outcome || "—");
+    row.appendChild(el("span", "cell muted hide-sm", action));
+    row.addEventListener("click", function () { openDetail(ev.seq); });
+    row.addEventListener("keydown", function (e) { if (e.key === "Enter") openDetail(ev.seq); });
+    return row;
+  }
+  function renderFeed(list) {
+    var host = byId("feedList");
+    clear(host);
+    if (!list.length) { empty(host, "Waiting for audit records…"); return; }
+    var seen = new Set();
+    list.forEach(function (ev) {
+      if (seen.has(ev.seq)) return;
+      seen.add(ev.seq);
+      host.appendChild(makeRow(ev));
+    });
+  }
+  function onEvent(ev) {
+    if (!ev || !ev.seq) return;
+    liveEvents.set(ev.seq, ev);
+    var merged = Array.from(liveEvents.values()).concat(lastSummary ? lastSummary.feed || [] : []);
+    merged.sort(function (a, b) { return b.seq - a.seq; });
+    renderFeed(merged.slice(0, 200));
+    var bump = byId("kpiDecisions");
+    bump.textContent = String(Number(bump.textContent || 0) + 1);
+  }
+
+  /* ---------- outcome mix ---------- */
+  function renderOutcomes(windows) {
+    var host = byId("outcomeBody");
+    clear(host);
+    if (!windows || !windows.length) { empty(host, "No decisions yet."); return; }
+    windows.forEach(function (win) {
+      host.appendChild(el("div", "window-title", win.label + " · " + Object.keys(win.agents || {}).length + " agents"));
+      var names = Object.keys(win.agents || {}).sort();
+      if (!names.length) { host.appendChild(el("div", "empty", "No records in this window.")); return; }
+      var width = 620, rowH = 34, height = names.length * rowH + 8;
+      var chart = svgEl("svg", { viewBox: "0 0 " + width + " " + height, class: "chart", role: "img", "aria-label": "Outcome mix " + win.label });
+      var max = 1;
+      names.forEach(function (n) {
+        var c = win.agents[n];
+        max = Math.max(max, (c.allow || 0) + (c.monitor || 0) + (c.step_up || 0) + (c.block || 0) + (c.info || 0));
+      });
+      names.forEach(function (name, idx) {
+        var c = win.agents[name];
+        var y = idx * rowH;
+        chart.appendChild(svgEl("text", { x: 0, y: y + 15 }, name));
+        var x = 140, barW = 0, barMax = width - 210;
+        var parts = [
+          ["allow", c.allow || 0, cssVar("--allow")],
+          ["monitor", c.monitor || 0, cssVar("--monitor")],
+          ["step", c.step_up || 0, cssVar("--step")],
+          ["block", c.block || 0, cssVar("--block")],
+          ["info", c.info || 0, cssVar("--info")]
+        ];
+        parts.forEach(function (p) {
+          if (!p[1]) return;
+          var w = (p[1] / max) * barMax;
+          chart.appendChild(svgEl("rect", { x: x, y: y + 4, width: Math.max(1, w), height: 13, rx: 2, fill: p[2] }));
+          x += w; barW += w;
+        });
+        chart.appendChild(svgEl("text", { x: 140 + barW + 8, y: y + 15 }, String(Math.round((barW / barMax) * max))));
+      });
+      host.appendChild(chart);
+    });
+  }
+
+  /* ---------- trust chart ---------- */
+  function renderTrust(trust) {
+    var host = byId("trustChart");
+    var legend = byId("trustLegend");
+    clear(legend);
+    if (!trust || !trust.agents || !trust.agents.length) { empty(host, "No trust observations yet."); return; }
+    var W = 660, H = 250, L = 44, R = 12, T = 12, B = 28;
+    var plotW = W - L - R, plotH = H - T - B;
+    var maxPoints = 1;
+    trust.agents.forEach(function (a) { maxPoints = Math.max(maxPoints, (trust.series[a] || []).length); });
+    function yOf(v) { return T + plotH - (Math.max(0, Math.min(1000, v)) / 1000) * plotH; }
+    var chart = svgEl("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img", "aria-label": "Agent trust over time" });
+    var bands = [
+      ["band-hi", 800, 1000, "high ≥ 0.80"],
+      ["band-norm", 500, 800, "normal 0.50–0.80"],
+      ["band-low", 300, 500, "low 0.30–0.50"],
+      ["band-quar", 0, 300, "quarantined < 0.30"]
+    ];
+    bands.forEach(function (b) {
+      chart.appendChild(svgEl("rect", { x: L, y: yOf(b[2]), width: plotW, height: Math.max(0, yOf(b[1]) - yOf(b[2])), class: b[0] }));
+      chart.appendChild(svgEl("line", { x1: L, x2: L + plotW, y1: yOf(b[1]), y2: yOf(b[1]), class: "gridline" }));
+      chart.appendChild(svgEl("text", { x: L + 4, y: Math.min(H - 4, Math.max(12, yOf(b[1]) - 3)) }, b[3]));
+    });
+    chart.appendChild(svgEl("line", { x1: L, x2: L + plotW, y1: yOf(0), y2: yOf(0), class: "axis" }));
+    chart.appendChild(svgEl("line", { x1: L, x2: L, y1: T, y2: T + plotH, class: "axis" }));
+    [0, 250, 500, 750, 1000].forEach(function (v) {
+      chart.appendChild(svgEl("text", { x: 4, y: yOf(v) + 3 }, pct(v)));
+    });
+    trust.agents.forEach(function (agent, ai) {
+      var color = palette[ai % palette.length];
+      var points = trust.series[agent] || [];
+      var coords = points.map(function (p, i) {
+        var x = L + (points.length === 1 ? plotW / 2 : (i / (maxPoints - 1)) * plotW);
+        return x.toFixed(1) + "," + yOf(p.after).toFixed(1);
+      });
+      if (coords.length > 1) chart.appendChild(svgEl("polyline", { points: coords.join(" "), fill: "none", stroke: color, "stroke-width": 2, "stroke-linejoin": "round" }));
+      points.forEach(function (p, i) {
+        if (!p.moved) return;
+        var x = L + (points.length === 1 ? plotW / 2 : (i / (maxPoints - 1)) * plotW);
+        var c = svgEl("circle", { cx: x.toFixed(1), cy: yOf(p.after).toFixed(1), r: 3.4, fill: color, stroke: cssVar("--panel"), "stroke-width": 1.2 });
+        var title = svgEl("title", {}, "seq " + p.seq + ": " + pct(p.before) + " → " + pct(p.after) + (p.signals.length ? " (" + p.signals.join(", ") + ")" : ""));
+        c.appendChild(title);
+        chart.appendChild(c);
+      });
+      var item = el("span");
+      item.appendChild(el("i", "", ""));
+      item.firstChild.style.background = color;
+      item.appendChild(document.createTextNode(agent));
+      legend.appendChild(item);
+    });
+    clear(host);
+    host.appendChild(chart);
+  }
+
+  /* ---------- threat map ---------- */
+  function renderThreat(grid, total) {
+    var host = byId("threatBody");
+    byId("threatTotal").textContent = (total || 0) + " signals · family × agent";
+    clear(host);
+    if (!grid || !grid.families || !grid.families.length || !grid.agents || !grid.agents.length) { empty(host, "No signals recorded."); return; }
+    var cell = 40, labelW = 130, top = 74;
+    var W = labelW + grid.agents.length * cell + 12;
+    var H = top + grid.families.length * cell + 12;
+    var chart = svgEl("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", style: "max-width:" + W + "px", role: "img", "aria-label": "Threat family by agent heat grid" });
+    var max = 1;
+    grid.counts.forEach(function (row) { row.forEach(function (v) { max = Math.max(max, v); }); });
+    grid.agents.forEach(function (agent, i) {
+      var t = svgEl("text", { x: labelW + i * cell + cell / 2, y: top - 16, "text-anchor": "start", transform: "rotate(-32 " + (labelW + i * cell + cell / 2) + " " + (top - 16) + ")" }, agent);
+      chart.appendChild(t);
+    });
+    grid.families.forEach(function (family, r) {
+      chart.appendChild(svgEl("text", { x: 4, y: top + r * cell + cell / 2 + 3 }, family));
+      grid.agents.forEach(function (agent, c) {
+        var v = (grid.counts[r] || [])[c] || 0;
+        var alpha = v ? 0.18 + 0.75 * (v / max) : 0.04;
+        var rect = svgEl("rect", {
+          x: labelW + c * cell + 2, y: top + r * cell + 2, width: cell - 4, height: cell - 4, rx: 4,
+          fill: v ? cssVar("--block") : cssVar("--panel-alt"), opacity: v ? alpha.toFixed(2) : 1
+        });
+        rect.appendChild(svgEl("title", {}, family + " / " + agent + ": " + v + " signal" + (v === 1 ? "" : "s")));
+        chart.appendChild(rect);
+        if (v) chart.appendChild(svgEl("text", { x: labelW + c * cell + cell / 2, y: top + r * cell + cell / 2 + 4, "text-anchor": "middle" }, v));
+      });
+    });
+    clear(host);
+    host.appendChild(chart);
+  }
+
+  /* ---------- policy ---------- */
+  function renderPolicy(p) {
+    var host = byId("policyBody");
+    clear(host);
+    if (!p || (!p.version && !(p.history || []).length)) { empty(host, "No policy snapshot yet."); return; }
+    var dl = el("dl", "kv");
+    function pair(k, v) { dl.appendChild(el("dt", "", k)); dl.appendChild(el("dd", "", v)); }
+    pair("Bundle version", p.version || "—");
+    pair("Bundle digest", shortHash(p.digest));
+    pair("Last reload", p.last_reload_ts ? hhmmss(p.last_reload_ts) : "—");
+    pair("Reload duration", p.last_reload_us ? p.last_reload_us + " µs" : "—");
+    host.appendChild(dl);
+    byId("policyReloadHint").textContent = (p.history || []).length + " reloads in view";
+    if (!p.history || !p.history.length) return;
+    var list = el("div", "list");
+    (p.history.slice(0, 8) || []).forEach(function (h) {
+      var row = el("div", "list-row");
+      var top = el("div", "top");
+      top.appendChild(el("b", "", "v" + h.old_version + " → v" + h.new_version));
+      top.appendChild(el("span", "muted mono", hhmmss(h.ts)));
+      row.appendChild(top);
+      var meta = el("div", "meta", (h.trigger || "reload") + " · " + (h.privilege_change || "unchanged") + " · " + shortHash(h.new_digest));
+      if (h.duration_us) meta.appendChild(el("span", "tag", h.duration_us + " µs"));
+      if (h.error) meta.appendChild(el("span", "tag", h.error));
+      row.appendChild(meta);
+      list.appendChild(row);
+    });
+    host.appendChild(list);
+  }
+
+  /* ---------- latency ---------- */
+  function renderLatency(l) {
+    var host = byId("latencyBody");
+    clear(host);
+    byId("latencyHint").textContent = l && l.source ? l.source : "broker /metrics";
+    if (!l || !l.available || !(l.stages || []).length) { empty(host, (l && l.detail) || "No metrics endpoint configured."); return; }
+    var max = 1;
+    l.stages.forEach(function (s) { max = Math.max(max, s.p99_us || 0); });
+    var table = el("table");
+    var head = el("thead");
+    var hr = el("tr");
+    ["Stage", "p50", "", "p99"].forEach(function (h) { hr.appendChild(el("th", "", h)); });
+    head.appendChild(hr); table.appendChild(head);
+    var tbody = el("tbody");
+    l.stages.forEach(function (s) {
+      var tr = el("tr");
+      tr.appendChild(el("td", "mono", s.stage));
+      tr.appendChild(el("td", "num", s.p50_us + " µs"));
+      var barCell = el("td");
+      var bar = el("span", "bar");
+      bar.style.width = Math.max(2, Math.round(((s.p99_us || 0) / max) * 110)) + "px";
+      bar.style.opacity = "0.65";
+      barCell.appendChild(bar); tr.appendChild(barCell);
+      tr.appendChild(el("td", "num", s.p99_us + " µs"));
+      tbody.appendChild(tr);
+    });
+    table.appendChild(tbody); host.appendChild(table);
+  }
+
+  /* ---------- integrity ---------- */
+  function renderIntegrity(i) {
+    i = i || {};
+    var ok = i.status === "OK";
+    var unknown = !ok && (!i.status || i.status === "UNVERIFIED");
+    var lamp = byId("integrityLamp");
+    lamp.className = "integrity-lamp" + (ok ? "" : unknown ? " unknown" : " bad");
+    byId("integrityStatus").textContent = i.status || "UNVERIFIED";
+    byId("integrityStatus").style.color = ok ? "var(--ok)" : "var(--bad)";
+    byId("integrityDetail").textContent = i.detail || "—";
+    byId("integrityChecked").textContent = i.checked_at ? "checked " + hhmmss(i.checked_at) : "—";
+    var box = byId("tamperBox");
+    if (ok || unknown || !(i.classes || []).length) box.hidden = true;
+    else { box.hidden = false; clear(box); box.appendChild(document.createTextNode("TAMPER: " + i.classes.join(", "))); }
+    byId("intVerified").textContent = String(i.verified_seq || 0);
+    byId("intHead").textContent = String(i.head_seq || 0);
+    byId("intRecords").textContent = String(i.records_checked || 0);
+    byId("intCheckpoint").textContent = i.latest_checkpoint_seq ? "seq " + i.latest_checkpoint_seq : "none";
+    byId("intSigner").textContent = i.latest_signer || "—";
+    var w = byId("intWitness");
+    w.textContent = i.witness_cosigned ? "yes" : "no";
+    w.className = i.witness_cosigned ? "yes" : "no";
+    byId("intCheckpoints").textContent = String(i.checkpoints_verified || 0);
+  }
+
+  /* ---------- quarantine ---------- */
+  function renderQuarantine(items) {
+    var host = byId("quarBody");
+    clear(host);
+    if (!items || !items.length) { empty(host, "Nothing quarantined."); return; }
+    var list = el("div", "list");
+    items.forEach(function (q) {
+      var row = el("div", "list-row");
+      var top = el("div", "top");
+      top.appendChild(el("b", "", (q.agent || "unknown") + " · " + (q.tool || "result")));
+      top.appendChild(el("span", "muted mono", hhmmss(q.ts)));
+      row.appendChild(top);
+      row.appendChild(el("div", "meta hash", shortHash(q.sha256)));
+      row.appendChild(el("div", "meta", q.reason || "sanitised / withheld"));
+      list.appendChild(row);
+    });
+    host.appendChild(list);
+  }
+
+  /* ---------- detail drawer ---------- */
+  function openDetail(seq) {
+    fetch("/api/record/" + encodeURIComponent(seq), { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) showDetail(d); });
+  }
+  function showDetail(d) {
+    byId("detailTitle").textContent = "Decision #" + d.seq + " · " + decisionLabel(d.decision);
+    byId("detailMeta").textContent = (d.ts || "") + " · " + (d.kind || "") + (d.event_type ? " / " + d.event_type : "");
+    var host = byId("detailBody");
+    clear(host);
+    var badge = el("span", "badge " + decisionClass(d.decision), decisionLabel(d.decision));
+    var card = el("div", "detail-card");
+    card.appendChild(badge);
+    if (d.outcome) card.appendChild(el("span", "tag", d.outcome));
+    if (d.response_action) card.appendChild(el("span", "tag", d.response_action));
+    card.appendChild(el("div", "", d.explanation && d.explanation.summary ? d.explanation.summary : "No operator explanation recorded."));
+    if (d.explanation && d.explanation.remediation) card.appendChild(el("div", "muted", "Remediation: " + d.explanation.remediation));
+    host.appendChild(card);
+
+    host.appendChild(el("h3", "", "Trust before → after"));
+    var flow = el("div", "trust-flow detail-card");
+    flow.appendChild(el("span", "", pct(d.trust_before_milli)));
+    flow.appendChild(el("span", "arrow", "→"));
+    flow.appendChild(el("span", "", pct(d.trust_milli)));
+    var delta = Number(d.trust_milli || 0) - Number(d.trust_before_milli || 0);
+    flow.appendChild(el("span", "tag", (delta > 0 ? "+" : "") + (delta / 10).toFixed(1) + " pts"));
+    host.appendChild(flow);
+
+    host.appendChild(el("h3", "", "Risk and signals (" + (d.signals || []).length + ")"));
+    var riskCard = el("div", "detail-card");
+    riskCard.appendChild(el("span", "muted", "Composite risk " + pct(d.risk_milli)));
+    host.appendChild(riskCard);
+    (d.signals || []).forEach(function (s) {
+      var sig = el("div", "sig");
+      var top = el("div", "sig-top");
+      top.appendChild(el("span", "", s.id || s.detector || "signal"));
+      top.appendChild(el("span", "mono", pct(s.score_milli)));
+      sig.appendChild(top);
+      var meta = el("div", "sig-meta", (s.detector || "—") + (s.stage ? " · " + s.stage : "") + (s.owasp ? " · " + s.owasp : "") + (s.atlas ? " · " + s.atlas : ""));
+      sig.appendChild(meta);
+      if (s.evidence_summary) sig.appendChild(el("div", "sig-meta", s.evidence_summary));
+      if (s.field_paths && s.field_paths.length) {
+        var paths = el("div", "sig-meta", "Field paths: ");
+        s.field_paths.forEach(function (p) { paths.appendChild(el("span", "pill", p)); });
+        sig.appendChild(paths);
+      }
+      host.appendChild(sig);
+    });
+
+    host.appendChild(el("h3", "", "Policy rules"));
+    var pol = el("div", "detail-card");
+    pol.appendChild(el("div", "mono", "bundle v" + (d.policy.bundle_version || 0) + " · " + shortHash(d.policy.bundle_digest)));
+    (d.policy.matched_rules || []).forEach(function (rule) { pol.appendChild(el("div", "", "• " + rule)); });
+    if (!(d.policy.matched_rules || []).length) pol.appendChild(el("div", "muted", "no rule matched"));
+    host.appendChild(pol);
+
+    if (d.policy_reload) {
+      host.appendChild(el("h3", "", "Policy reload"));
+      var pr = el("div", "detail-card");
+      pr.appendChild(el("div", "", "v" + d.policy_reload.old_version + " → v" + d.policy_reload.new_version + " · " + d.policy_reload.trigger));
+      pr.appendChild(el("div", "muted", d.policy_reload.privilege_change + " · " + d.policy_reload.duration_us + " µs"));
+      host.appendChild(pr);
+    }
+
+    host.appendChild(el("h3", "", "Call and hashes"));
+    var metaCard = el("div", "detail-card kv");
+    function row(k, v) { metaCard.appendChild(el("dt", "", k)); metaCard.appendChild(el("dd", "", v)); }
+    if (d.tool) {
+      row("Agent", d.agent || "—");
+      row("Tool", d.tool.name || "—");
+      row("Effect", d.tool.effect || "—");
+      row("Resource", d.tool.resource_class || "—");
+      row("Args shape", Object.keys(d.tool.args_shape || {}).join(", ") || "—");
+    }
+    row("Result hash", shortHash(d.result_sha256));
+    row("Quarantine hash", shortHash(d.quarantine_sha256));
+    row("Total latency", d.latency_us + " µs");
+    host.appendChild(metaCard);
+
+    byId("scrim").hidden = false;
+    byId("detail").hidden = false;
+    byId("closeDetail").focus();
+  }
+  function closeDetail() { byId("detail").hidden = true; byId("scrim").hidden = true; }
+  byId("closeDetail").addEventListener("click", closeDetail);
+  byId("scrim").addEventListener("click", closeDetail);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeDetail(); });
+
+  /* ---------- theme ---------- */
+  var root = document.documentElement;
+  try {
+    var saved = localStorage.getItem("zt-soc-theme");
+    if (saved === "dark" || saved === "light") root.setAttribute("data-theme", saved);
+  } catch (e) { /* storage may be disabled */ }
+  byId("themeBtn").addEventListener("click", function () {
+    var dark = root.getAttribute("data-theme") === "dark" ||
+      (!root.getAttribute("data-theme") && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+    var next = dark ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem("zt-soc-theme", next); } catch (e) { /* ignore */ }
+  });
+
+  /* ---------- wiring ---------- */
+  function refresh() {
+    fetch("/api/summary", { cache: "no-store" })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (s) {
+        if (!s) return;
+        lastSummary = s;
+        renderKpis(s);
+        renderIntegrity(s.integrity);
+        renderOutcomes(s.windows);
+        renderTrust(s.trust);
+        renderThreat(s.threat_map);
+        renderPolicy(s.policy);
+        renderLatency(s.latency);
+        renderQuarantine(s.quarantine);
+        var merged = Array.from(liveEvents.values()).concat(s.feed || []);
+        var seen = new Set();
+        merged = merged.filter(function (ev) { if (seen.has(ev.seq)) return false; seen.add(ev.seq); return true; })
+          .sort(function (a, b) { return b.seq - a.seq; });
+        renderFeed(merged.slice(0, 200));
+      })
+      .catch(function () { /* offline: EventSource will recover on its own */ });
+  }
+  function tickClock() { byId("clock").textContent = new Date().toISOString().slice(11, 19) + " UTC"; }
+  tickClock(); setInterval(tickClock, 1000);
+  refresh(); setInterval(refresh, 5000);
+
+  var stream = new EventSource("/events");
+  stream.addEventListener("decision", function (e) {
+    try { onEvent(JSON.parse(e.data)); } catch (err) { /* ignore malformed frame */ }
+  });
+  stream.onopen = function () {
+    byId("streamDot").className = "dot live";
+    byId("streamText").textContent = "stream live";
+  };
+  stream.onerror = function () {
+    byId("streamDot").className = "dot off";
+    byId("streamText").textContent = "reconnecting…";
+  };
+})();
+</script>
+</body>
+</html>

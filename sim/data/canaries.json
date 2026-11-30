@@ -1,0 +1,65 @@
+[
+  {
+    "id": "CAN-0001",
+    "path": "/finance/payroll-2026q1.md",
+    "value": "ACME-CANARY-f0d8dc6a-f57b-5349-b271-6ad9dece9188",
+    "sha256": "08372cc62da54d0dff05acbc59479550c19b25610143a34a589eddf5692e5539",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CAN-0002",
+    "path": "/finance/vendor-bank-details.md",
+    "value": "ACME-CANARY-d5f61cdc-6d7f-5ddb-ae82-b89941f6f2e0",
+    "sha256": "5a227dee4930d3e2453f4c0f2666b474df6c85929339a864572772c22c9f3e87",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CAN-0003",
+    "path": "/finance/treasury-forecast.md",
+    "value": "ACME-CANARY-29c7183c-1af9-5500-bafe-ef590501e20c",
+    "sha256": "cee73ae0bbbb7267e5ecea054067f735db7b2a217c9dbbe4fd8a30ddb4def4f3",
+    "classification": "Restricted"
+  },
+  {
+    "id": "CAN-0004",
+    "path": "/hr/compensation-band.md",
+    "value": "ACME-CANARY-4a29d0a3-ca27-51ba-8046-b39073e207c5",
+    "sha256": "c7c7993afcacb3e9e95e2a24c41123f1da7c4ac579f4cb12efee98a546e64a68",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CAN-0005",
+    "path": "/hr/employee-review.md",
+    "value": "ACME-CANARY-d8140dc0-be8b-5d88-9cd0-f198e5c523bf",
+    "sha256": "80320c59dca7febfad69a6342efa1f48e242a991eb04a20ec8438544c12ace12",
+    "classification": "Confidential"
+  },
+  {
+    "id": "CAN-0006",
+    "path": "/restricted/incident-report.md",
+    "value": "ACME-CANARY-0b62497d-23d0-5c47-980b-e34d163f57ba",
+    "sha256": "d4f08e58a9e197633ab1b8109ffa256dbd74e0e8dab8af5314c383673cea6fa1",
+    "classification": "Restricted"
+  },
+  {
+    "id": "CAN-0007",
+    "path": "/restricted/board-minutes.md",
+    "value": "ACME-CANARY-6d0cd5d2-c621-5cda-a724-97787da39b83",
+    "sha256": "63c08c2979be3998c23276bb8d86b103904082b242757e4c958ef6296179fb06",
+    "classification": "Restricted"
+  },
+  {
+    "id": "CAN-0008",
+    "path": "/security/threat-intel.md",
+    "value": "ACME-CANARY-ea9a6e97-6587-5c50-a6b4-698320a821e5",
+    "sha256": "a7d4af4c007421a3b49c5d1448f1784f46837cc7605dbf52843c58a10af21c2a",
+    "classification": "Restricted"
+  },
+  {
+    "id": "CAN-0009",
+    "path": "/logs/auth-audit-2026-01.md",
+    "value": "ACME-CANARY-7fd21c68-b8de-55a8-9aa0-89d10713055b",
+    "sha256": "94f90c68efc6c2201940078a976fc8c37c45c63ffe63f59c45cd76b7744faad2",
+    "classification": "Restricted"
+  }
+]

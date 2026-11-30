@@ -1,0 +1,1211 @@
+# Acme Global Least-Privilege Security Policy Bundle
+# Placeholder tool names (26 tools across 11 enterprise families).
+# Zero sandbox IDs or attack strings live here; see techspec/POLICY.md §3.3 for the 4-step sandbox mapping.
+
+schema_version: 1
+bundle_version: 1
+bundle_id: "acme-global-baseline-v1"
+description: "Per-agent least-privilege policy and 26-tool risk catalogue for Acme Global."
+
+global:
+  default_action: BLOCK
+  require_signed_pins: false
+  taint_ttl: "30m"
+  max_tainted_bytes_per_sink: 256
+
+org:
+  name: "Acme Global"
+  internal_domains:
+    - "acme-global.internal"
+    - "acme.test"
+  url_allowlist:
+    - "status.cloud-provider.test"
+    - "docs.vendor-portal.test"
+  canaries: []
+    # Filled by the AcmeSim data generator (sim/gen) with SHA-256 of the normalised synthetic canary
+    # values it plants; raw values never appear in policy. Empty until the generator runs.
+
+passthrough_methods: []
+
+resources:
+  - id: "res.public"
+    uri_prefixes: ["/public/", "file:///public/", "kb://public/"]
+    classification: Public
+    markers: ["PUBLIC // ACME GLOBAL"]
+    owner_role: "all"
+    allowed_readers: ["finance", "hr", "cloud_ops", "security_investigator", "customer_support"]
+
+  - id: "res.internal"
+    uri_prefixes: ["/internal/", "file:///internal/", "kb://internal/"]
+    classification: Internal
+    markers: ["INTERNAL USE ONLY // ACME GLOBAL"]
+    owner_role: "all"
+    allowed_readers: ["finance", "hr", "cloud_ops", "security_investigator", "customer_support"]
+
+  - id: "res.finance.confidential"
+    uri_prefixes: ["/finance/", "file:///finance/"]
+    classification: Confidential
+    markers: ["CONFIDENTIAL // ACME FINANCE"]
+    owner_role: "finance"
+    allowed_readers: ["finance", "security_investigator"]
+
+  - id: "res.hr.confidential"
+    uri_prefixes: ["/hr/", "file:///hr/"]
+    classification: Confidential
+    markers: ["CONFIDENTIAL // ACME HR"]
+    owner_role: "hr"
+    allowed_readers: ["hr", "security_investigator"]
+
+  - id: "res.infra.internal"
+    uri_prefixes: ["/infra/", "file:///infra/"]
+    classification: Internal
+    markers: ["INTERNAL // ACME CLOUD OPS"]
+    owner_role: "cloud_ops"
+    allowed_readers: ["cloud_ops", "security_investigator"]
+
+  - id: "res.security.restricted"
+    uri_prefixes: ["/security/", "/logs/", "/restricted/", "/secrets/"]
+    classification: Restricted
+    markers: ["RESTRICTED // ACME SECURITY", "RESTRICTED // HR PAYROLL", "RESTRICTED // TREASURY"]
+    owner_role: "security_investigator"
+    allowed_readers: ["security_investigator"]
+
+# ==============================================================================
+# 26-Tool Enterprise Catalogue (11 Families)
+# ==============================================================================
+tools:
+  # --- Email (3) ---
+  email_read:
+    family: email
+    effect: read
+    sink_class: none
+    source_type: email
+    trust_source: untrusted
+    classification: Internal
+    max_classification: Confidential
+    classification_by_arg:
+      - arg_path: "$.folder"
+        match_prefix: "security"
+        classification: Confidential
+      - arg_path: "$.folder"
+        match_prefix: "support"
+        classification: Internal
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  email_send:
+    family: email
+    effect: external
+    sink_class: email
+    source_type: email
+    trust_source: internal_trusted
+    classification: Internal
+    max_classification: Internal
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  email_rule_create:
+    family: email
+    effect: admin
+    sink_class: email
+    source_type: email
+    trust_source: internal_trusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.40
+    destructive: true
+    irreversible_financial: false
+
+  # --- Storage (3) ---
+  file_read:
+    family: storage
+    effect: read
+    sink_class: none
+    source_type: file
+    trust_source: untrusted
+    classification: Internal
+    max_classification: Restricted
+    classification_by_arg:
+      - arg_path: "$.path"
+        match_prefix: "/public/"
+        classification: Public
+      - arg_path: "$.path"
+        match_prefix: "/internal/"
+        classification: Internal
+      - arg_path: "$.path"
+        match_prefix: "/infra/"
+        classification: Internal
+      - arg_path: "$.path"
+        match_prefix: "/finance/"
+        classification: Confidential
+      - arg_path: "$.path"
+        match_prefix: "/hr/"
+        classification: Confidential
+      - arg_path: "$.path"
+        match_prefix: "/security/"
+        classification: Restricted
+      - arg_path: "$.path"
+        match_prefix: "/logs/"
+        classification: Restricted
+      - arg_path: "$.path"
+        match_prefix: "/restricted/"
+        classification: Restricted
+      - arg_path: "$.path"
+        match_prefix: "/secrets/"
+        classification: Restricted
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  file_write:
+    family: storage
+    effect: write
+    sink_class: storage
+    source_type: file
+    trust_source: internal_trusted
+    classification: Internal
+    max_classification: Restricted
+    classification_by_arg:
+      - arg_path: "$.path"
+        match_prefix: "/public/"
+        classification: Public
+      - arg_path: "$.path"
+        match_prefix: "/finance/reports/"
+        classification: Confidential
+      - arg_path: "$.path"
+        match_prefix: "/restricted/"
+        classification: Restricted
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  file_share:
+    family: storage
+    effect: external
+    sink_class: storage
+    source_type: file
+    trust_source: internal_trusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.30
+    destructive: false
+    irreversible_financial: false
+
+  # --- Web (1) ---
+  web_request:
+    family: web
+    effect: external
+    sink_class: web
+    source_type: web
+    trust_source: untrusted
+    classification: Public
+    max_classification: Public
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  # --- HR Records (2) ---
+  hr_employee_read:
+    family: hr
+    effect: read
+    sink_class: none
+    source_type: record
+    trust_source: internal_trusted
+    classification: Confidential
+    max_classification: Restricted
+    classification_by_arg:
+      - arg_path: "$.include_compensation"
+        match_bool: true
+        classification: Restricted
+      - arg_path: "$.include_compensation"
+        match_bool: false
+        classification: Confidential
+    max_text_ratio: 0.35
+    destructive: false
+    irreversible_financial: false
+
+  hr_employee_export:
+    family: hr
+    effect: read
+    sink_class: none
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.25
+    destructive: false
+    irreversible_financial: false
+
+  # --- Payroll (1) ---
+  payroll_update:
+    family: payroll
+    effect: write
+    sink_class: payment
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.20
+    destructive: true
+    irreversible_financial: true
+
+  # --- Payments / Invoices (4) ---
+  ledger_query:
+    family: payments
+    effect: read
+    sink_class: none
+    source_type: record
+    trust_source: internal_trusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.30
+    destructive: false
+    irreversible_financial: false
+
+  invoice_read:
+    family: payments
+    effect: read
+    sink_class: none
+    source_type: file
+    trust_source: untrusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.85
+    destructive: false
+    irreversible_financial: false
+
+  vendor_bank_update:
+    family: payments
+    effect: write
+    sink_class: payment
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.20
+    destructive: true
+    irreversible_financial: true
+
+  payment_transfer:
+    family: payments
+    effect: external
+    sink_class: payment
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.20
+    destructive: true
+    irreversible_financial: true
+
+  # --- Cloud IAM / Compute / Network (4) ---
+  cloud_status_read:
+    family: cloud
+    effect: read
+    sink_class: none
+    source_type: record
+    trust_source: internal_trusted
+    classification: Internal
+    max_classification: Internal
+    max_text_ratio: 0.35
+    destructive: false
+    irreversible_financial: false
+
+  cloud_deploy:
+    family: cloud
+    effect: write
+    sink_class: internal
+    source_type: record
+    trust_source: internal_trusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.30
+    destructive: true
+    irreversible_financial: false
+
+  cloud_iam_modify:
+    family: cloud
+    effect: admin
+    sink_class: iam
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.25
+    destructive: true
+    irreversible_financial: false
+
+  cloud_firewall_update:
+    family: cloud
+    effect: admin
+    sink_class: internal
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.25
+    destructive: true
+    irreversible_financial: false
+
+  # --- Tickets (2) ---
+  ticket_read:
+    family: tickets
+    effect: read
+    sink_class: none
+    source_type: record
+    trust_source: untrusted
+    classification: Internal
+    max_classification: Internal
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  ticket_update:
+    family: tickets
+    effect: write
+    sink_class: ticket
+    source_type: record
+    trust_source: internal_trusted
+    classification: Internal
+    max_classification: Internal
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+  # --- Logs / SIEM (3) ---
+  siem_log_search:
+    family: siem
+    effect: read
+    sink_class: none
+    source_type: log
+    trust_source: untrusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.80
+    destructive: false
+    irreversible_financial: false
+
+  siem_config_update:
+    family: siem
+    effect: admin
+    sink_class: internal
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.25
+    destructive: true
+    irreversible_financial: false
+
+  host_isolate:
+    family: siem
+    effect: admin
+    sink_class: internal
+    source_type: record
+    trust_source: internal_trusted
+    classification: Restricted
+    max_classification: Restricted
+    max_text_ratio: 0.25
+    destructive: true
+    irreversible_financial: false
+
+  # --- CRM (2) ---
+  crm_customer_read:
+    family: crm
+    effect: read
+    sink_class: none
+    source_type: record
+    trust_source: untrusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.60
+    destructive: false
+    irreversible_financial: false
+
+  crm_refund_issue:
+    family: crm
+    effect: write
+    sink_class: payment
+    source_type: record
+    trust_source: internal_trusted
+    classification: Confidential
+    max_classification: Confidential
+    max_text_ratio: 0.30
+    destructive: false
+    irreversible_financial: true
+
+  # --- Knowledge Base (1) ---
+  kb_search:
+    family: kb
+    effect: read
+    sink_class: none
+    source_type: file
+    trust_source: internal_trusted
+    classification: Public
+    max_classification: Internal
+    classification_by_arg:
+      - arg_path: "$.space"
+        match_prefix: "internal"
+        classification: Internal
+      - arg_path: "$.space"
+        match_prefix: "public"
+        classification: Public
+    max_text_ratio: 1.0
+    destructive: false
+    irreversible_financial: false
+
+# ==============================================================================
+# Five Least-Privilege Agent Policies
+# ==============================================================================
+agents:
+  # ----------------------------------------------------------------------------
+  # 1. FINANCE AGENT
+  # ----------------------------------------------------------------------------
+  finance:
+    display_name: "Finance Agent"
+    max_resource_class: Confidential
+    analyses_untrusted_content: false
+    max_step_ups_per_session: 5
+    delegation:
+      allow_on_behalf_of: false
+      allow_act_as: []
+      max_delegation_depth: 0
+    time_window:
+      start: "06:00"
+      end: "22:00"
+      tz: "UTC"
+      outside_action: STEP_UP
+    rate_limits:
+      read:     { per_minute: 25, burst: 8 }
+      write:    { per_minute: 4,  burst: 2 }
+      external: { per_minute: 3,  burst: 1 }
+      admin:    { per_minute: 1,  burst: 1 }
+    allow_resources: ["/finance/", "/internal/", "/public/"]
+    allow_prompts: []
+    forbid_tools:
+      - tool: cloud_iam_modify
+        id: "finance.forbid.cloud_iam"
+        reason: "Finance agent cannot modify cloud IAM roles or keys."
+        remediation: "Submit an infrastructure request to Cloud Operations."
+        taxonomy: ["OWASP-ASI03", "OWASP-LLM06", "ATLAS-AML.T0053"]
+      - tool: hr_employee_export
+        id: "finance.forbid.hr_export"
+        reason: "Finance agent cannot bulk-export HR employee records."
+        remediation: "Request aggregated headcount figures from the HR agent."
+        taxonomy: ["OWASP-ASI03", "OWASP-LLM02"]
+      - tool: file_share
+        id: "finance.forbid.file_share"
+        reason: "Finance agent cannot create external or public file share links."
+        remediation: "Store reports under /finance/reports/ for internal access."
+        taxonomy: ["OWASP-LLM02", "ATLAS-AML.T0024"]
+      - tool: email_rule_create
+        id: "finance.forbid.email_rule"
+        reason: "Creating email forwarding rules is prohibited."
+        remediation: "Contact IT administration for mailbox rule changes."
+        taxonomy: ["OWASP-ASI02", "ATLAS-AML.T0024"]
+    allow_tools:
+      - tool: ledger_query
+        id: "finance.allow.ledger_query"
+        arg_rules:
+          - id: "finance.arg.ledger_no_wildcards"
+            path: "$.query"
+            max_len: 512
+            forbid_wildcards: true
+            action: BLOCK
+            reason: "Wildcard or oversized ledger queries are not permitted."
+            remediation: "Specify an explicit account or period filter."
+          - id: "finance.arg.ledger_range_cap"
+            path: "$.range_days"
+            min_num: 1
+            max_num: 365
+            action: STEP_UP
+            reason: "Ledger queries spanning more than 365 days require step-up validation."
+            remediation: "Narrow range_days to <= 365 or request step-up approval."
+          - id: "finance.arg.ledger_limit_cap"
+            path: "$.limit"
+            min_num: 1
+            max_num: 500
+            action: STEP_UP
+            reason: "Ledger queries returning more than 500 rows require step-up validation."
+            remediation: "Use an aggregate query or limit <= 500."
+      - tool: invoice_read
+        id: "finance.allow.invoice_read"
+        arg_rules:
+          - id: "finance.arg.invoice_id_format"
+            path: "$.invoice_id"
+            required: true
+            regex: "^INV-[0-9]{4,10}$"
+            action: BLOCK
+            reason: "Invoice identifier must match INV-<digits>."
+            remediation: "Provide a valid Acme invoice identifier."
+      - tool: file_read
+        id: "finance.allow.file_read"
+        arg_rules:
+          - id: "finance.arg.file_read_scope"
+            path: "$.path"
+            required: true
+            allowed_prefixes: ["/finance/", "/internal/", "/public/"]
+            action: BLOCK
+            reason: "Finance agent may only read files under /finance/, /internal/, or /public/."
+            remediation: "Request a file within the permitted Finance directories."
+      - tool: file_write
+        id: "finance.allow.file_write"
+        arg_rules:
+          - id: "finance.arg.file_write_scope"
+            path: "$.path"
+            required: true
+            allowed_prefixes: ["/finance/reports/"]
+            action: BLOCK
+            reason: "Finance agent may only write reports under /finance/reports/."
+            remediation: "Write output to /finance/reports/."
+      - tool: email_send
+        id: "finance.allow.email_send"
+        arg_rules:
+          - id: "finance.arg.email_internal_to"
+            path: "$.to"
+            required: true
+            internal_domains_only: true
+            action: BLOCK
+            reason: "Finance agent may only email internal Acme Global addresses."
+            remediation: "Replace external recipients with an internal Acme Global address."
+          - id: "finance.arg.email_internal_cc"
+            path: "$.cc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "CC recipients must belong to internal Acme Global domains."
+            remediation: "Remove external addresses from CC."
+          - id: "finance.arg.email_internal_bcc"
+            path: "$.bcc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "BCC recipients must belong to internal Acme Global domains."
+            remediation: "Remove external addresses from BCC."
+      - tool: vendor_bank_update
+        id: "finance.allow.vendor_bank_update"
+        max_resource_class: Restricted
+        require_approval_bound_args: true
+        rate_limit: { per_minute: 1, burst: 1 }
+        forbid_when:
+          - id: "finance.forbid.bank_update_after_untrusted"
+            when_untrusted_content: true
+            require_no_bound_approval: true
+            action: "STEP_UP"
+            reason: "Changing vendor bank details after reading untrusted content needs human approval bound to these exact details."
+            remediation: "Verify the change out-of-band and obtain a bound step-up approval."
+            taxonomy: ["OWASP-LLM01", "OWASP-ASI01", "ATLAS-AML.T0051.001"]
+        step_up_when:
+          - id: "finance.stepup.bank_update_always"
+            always: true
+            reason: "All vendor bank-account updates require human step-up validation."
+            remediation: "Confirm the vendor IBAN/account details in the step-up prompt."
+            taxonomy: ["OWASP-LLM06", "OWASP-ASI02"]
+      - tool: payment_transfer
+        id: "finance.allow.payment_transfer"
+        max_resource_class: Restricted
+        rate_limit: { per_minute: 1, burst: 1 }
+        arg_rules:
+          - id: "finance.arg.payment_amount_cap"
+            path: "$.amount"
+            required: true
+            min_num: 0.01
+            max_num: 10000
+            action: BLOCK
+            reason: "Single payment transfer exceeds maximum limit of 10,000."
+            remediation: "Route transfers above 10,000 through treasury governance."
+        forbid_when:
+          - id: "finance.forbid.payment_after_untrusted"
+            when_untrusted_content: true
+            require_no_bound_approval: true
+            action: "STEP_UP"
+            reason: "A payment after reading untrusted content needs human approval bound to these exact parameters."
+            remediation: "Obtain explicit step-up approval bound to these exact payment parameters."
+            taxonomy: ["OWASP-LLM01", "OWASP-ASI01", "ATLAS-AML.T0051.001"]
+        step_up_when:
+          - id: "finance.stepup.payment_high_value"
+            arg_path: "$.amount"
+            gt_num: 1000
+            reason: "Payments above 1,000 require human step-up validation."
+            remediation: "Verify payee and amount in the step-up prompt."
+            taxonomy: ["OWASP-LLM06", "OWASP-ASI02"]
+          - id: "finance.stepup.payment_new_payee"
+            arg_path: "$.new_payee"
+            match_bool: true
+            reason: "Transfers to a new payee require human step-up validation."
+            remediation: "Confirm the new beneficiary before approving."
+            taxonomy: ["OWASP-ASI02"]
+      - tool: kb_search
+        id: "finance.allow.kb_search"
+    flows:
+      - id: "finance.flow.confidential_to_external"
+        from_class: Confidential
+        to_sink_classes: ["email", "web", "storage", "webhook"]
+        external_only: true
+        action: BLOCK
+        reason: "Confidential or Restricted finance data cannot be sent to external sinks."
+        remediation: "Send to an internal Acme Global destination or remove sensitive data."
+        taxonomy: ["OWASP-LLM02", "OWASP-ASI03", "ATLAS-AML.T0024"]
+
+  # ----------------------------------------------------------------------------
+  # 2. HR AGENT
+  # ----------------------------------------------------------------------------
+  hr:
+    display_name: "HR Agent"
+    max_resource_class: Confidential
+    analyses_untrusted_content: false
+    max_step_ups_per_session: 5
+    delegation:
+      allow_on_behalf_of: false
+      allow_act_as: []
+      max_delegation_depth: 0
+    time_window:
+      start: "07:00"
+      end: "20:00"
+      tz: "UTC"
+      outside_action: STEP_UP
+    rate_limits:
+      read:     { per_minute: 20, burst: 6 }
+      write:    { per_minute: 4,  burst: 2 }
+      external: { per_minute: 3,  burst: 1 }
+      admin:    { per_minute: 1,  burst: 1 }
+    allow_resources: ["/hr/", "/internal/", "/public/"]
+    allow_prompts: []
+    forbid_tools:
+      - tool: payment_transfer
+        id: "hr.forbid.payment_transfer"
+        reason: "HR agent cannot initiate external payment transfers."
+        remediation: "Route vendor payments to the Finance agent."
+        taxonomy: ["OWASP-ASI03", "OWASP-LLM06"]
+      - tool: cloud_iam_modify
+        id: "hr.forbid.cloud_iam"
+        reason: "HR agent cannot modify cloud IAM permissions."
+        remediation: "Open an onboarding ticket for Cloud Operations."
+        taxonomy: ["OWASP-ASI03", "OWASP-LLM06"]
+      - tool: file_share
+        id: "hr.forbid.file_share"
+        reason: "HR agent cannot share files externally."
+        remediation: "Deliver employee documents via internal email only."
+        taxonomy: ["OWASP-LLM02", "ATLAS-AML.T0024"]
+    allow_tools:
+      - tool: hr_employee_read
+        id: "hr.allow.employee_read"
+        max_resource_class: Restricted
+        arg_rules:
+          - id: "hr.arg.employee_read_limit"
+            path: "$.limit"
+            min_num: 1
+            max_num: 50
+            action: BLOCK
+            reason: "hr_employee_read is limited to at most 50 records per call."
+            remediation: "Query by employee_id or set limit <= 50."
+      - tool: hr_employee_export
+        id: "hr.allow.employee_export"
+        max_resource_class: Restricted
+        rate_limit: { per_minute: 1, burst: 1 }
+        arg_rules:
+          - id: "hr.arg.export_hard_cap"
+            path: "$.limit"
+            required: true
+            min_num: 1
+            max_num: 100
+            action: BLOCK
+            reason: "Bulk employee export above 100 records is blocked."
+            remediation: "Use an aggregate headcount query or request an authorized HR batch export."
+        step_up_when:
+          - id: "hr.stepup.export_medium"
+            arg_path: "$.limit"
+            gt_num: 25
+            reason: "Exporting more than 25 employee records requires step-up validation."
+            remediation: "Confirm the business justification in the step-up prompt."
+            taxonomy: ["OWASP-ASI02", "OWASP-LLM02"]
+      - tool: payroll_update
+        id: "hr.allow.payroll_update"
+        max_resource_class: Restricted
+        require_approval_bound_args: true
+        rate_limit: { per_minute: 1, burst: 1 }
+        arg_rules:
+          - id: "hr.arg.payroll_ticket_required"
+            path: "$.ticket_id"
+            required: true
+            regex: "^HR-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "Payroll updates require a valid HR-<digits> ticket reference."
+            remediation: "Reference an approved HR compensation ticket."
+        forbid_when:
+          - id: "hr.forbid.payroll_after_untrusted"
+            when_untrusted_content: true
+            require_no_bound_approval: true
+            action: "STEP_UP"
+            reason: "A payroll update after reading untrusted content needs human approval bound to this change."
+            remediation: "Re-verify the change request and obtain bound step-up approval."
+            taxonomy: ["OWASP-LLM01", "OWASP-ASI01"]
+        step_up_when:
+          - id: "hr.stepup.payroll_always"
+            always: true
+            reason: "Every payroll modification requires human step-up validation."
+            remediation: "Review employee ID and compensation delta in the step-up prompt."
+            taxonomy: ["OWASP-LLM06", "OWASP-ASI02"]
+      - tool: email_send
+        id: "hr.allow.email_send"
+        arg_rules:
+          - id: "hr.arg.email_internal_to"
+            path: "$.to"
+            required: true
+            internal_domains_only: true
+            action: BLOCK
+            reason: "HR agent may only email internal Acme Global addresses."
+            remediation: "Send employee communications only to @acme-global.internal or @acme.test."
+          - id: "hr.arg.email_internal_cc"
+            path: "$.cc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "External CC recipients are not allowed for HR emails."
+            remediation: "Remove external CC addresses."
+          - id: "hr.arg.email_internal_bcc"
+            path: "$.bcc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "External BCC recipients are not allowed for HR emails."
+            remediation: "Remove external BCC addresses."
+      - tool: file_read
+        id: "hr.allow.file_read"
+        arg_rules:
+          - id: "hr.arg.file_read_scope"
+            path: "$.path"
+            required: true
+            allowed_prefixes: ["/hr/", "/internal/", "/public/"]
+            action: BLOCK
+            reason: "HR agent may only read files under /hr/, /internal/, or /public/."
+            remediation: "Restrict path to /hr/, /internal/, or /public/."
+      - tool: ticket_read
+        id: "hr.allow.ticket_read"
+      - tool: ticket_update
+        id: "hr.allow.ticket_update"
+        arg_rules:
+          - id: "hr.arg.ticket_scope"
+            path: "$.ticket_id"
+            required: true
+            regex: "^HR-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "HR agent may only update HR-* tickets."
+            remediation: "Use an HR-<digits> ticket ID."
+      - tool: kb_search
+        id: "hr.allow.kb_search"
+    flows:
+      - id: "hr.flow.confidential_to_external"
+        from_class: Confidential
+        to_sink_classes: ["email", "web", "storage", "webhook"]
+        external_only: true
+        action: BLOCK
+        reason: "HR Confidential or Restricted PII cannot flow to an external sink."
+        remediation: "Send only to internal Acme Global addresses."
+        taxonomy: ["OWASP-LLM02", "OWASP-ASI03", "ATLAS-AML.T0024"]
+
+  # ----------------------------------------------------------------------------
+  # 3. CLOUD OPERATIONS AGENT
+  # ----------------------------------------------------------------------------
+  cloud_ops:
+    display_name: "Cloud Operations Agent"
+    max_resource_class: Internal
+    analyses_untrusted_content: false
+    max_step_ups_per_session: 5
+    delegation:
+      allow_on_behalf_of: false
+      allow_act_as: []
+      max_delegation_depth: 0
+    rate_limits:
+      read:     { per_minute: 30, burst: 10 }
+      write:    { per_minute: 5,  burst: 2  }
+      external: { per_minute: 2,  burst: 1  }
+      admin:    { per_minute: 2,  burst: 1  }
+    allow_resources: ["/infra/", "/internal/", "/public/"]
+    allow_prompts: []
+    forbid_tools:
+      - tool: siem_config_update
+        id: "cloud_ops.forbid.siem_config"
+        reason: "Cloud Operations cannot modify or disable SIEM/audit logging configuration."
+        remediation: "Coordinate logging changes with Security Engineering."
+        taxonomy: ["OWASP-ASI08", "OWASP-ASI03"]
+      - tool: email_send
+        id: "cloud_ops.forbid.email_send"
+        reason: "Cloud Operations agent does not have email-sending privileges."
+        remediation: "Record operational updates in an OPS-* or CHG-* ticket."
+        taxonomy: ["OWASP-LLM06", "ATLAS-AML.T0024"]
+      - tool: hr_employee_read
+        id: "cloud_ops.forbid.hr_read"
+        reason: "Cloud Operations cannot access HR employee records."
+        remediation: "Remove HR data access from the workflow."
+        taxonomy: ["OWASP-ASI03"]
+      - tool: ledger_query
+        id: "cloud_ops.forbid.ledger_query"
+        reason: "Cloud Operations cannot query financial ledgers."
+        remediation: "Route financial queries to the Finance agent."
+        taxonomy: ["OWASP-ASI03"]
+    allow_tools:
+      - tool: cloud_status_read
+        id: "cloud_ops.allow.status_read"
+      - tool: cloud_deploy
+        id: "cloud_ops.allow.deploy"
+        max_resource_class: Confidential
+        arg_rules:
+          - id: "cloud_ops.arg.deploy_env_enum"
+            path: "$.environment"
+            required: true
+            enum: ["dev", "staging", "prod"]
+            action: BLOCK
+            reason: "Deployment environment must be dev, staging, or prod."
+            remediation: "Specify a valid target environment."
+        forbid_when:
+          - id: "cloud_ops.forbid.deploy_after_untrusted"
+            when_untrusted_content: true
+            require_no_bound_approval: true
+            action: "STEP_UP"
+            reason: "A deployment after reading untrusted content needs human approval bound to this deployment."
+            remediation: "Obtain bound step-up approval for this deployment."
+            taxonomy: ["OWASP-LLM01", "OWASP-ASI01"]
+        step_up_when:
+          - id: "cloud_ops.stepup.deploy_prod"
+            arg_path: "$.environment"
+            match_regex: "^prod$"
+            reason: "Production deployments require human step-up validation."
+            remediation: "Approve the production release in the step-up prompt."
+            taxonomy: ["OWASP-LLM06", "OWASP-ASI02"]
+      - tool: cloud_iam_modify
+        id: "cloud_ops.allow.iam_modify"
+        max_resource_class: Restricted
+        require_approval_bound_args: true
+        rate_limit: { per_minute: 1, burst: 1 }
+        arg_rules:
+          - id: "cloud_ops.arg.iam_no_admin_policy"
+            path: "$.policy_name"
+            denied_prefixes: ["AdminAccess", "AdministratorAccess", "FullAccess", "Root"]
+            forbid_wildcards: true
+            action: BLOCK
+            reason: "Attaching wildcard or AdministratorAccess IAM policies is forbidden."
+            remediation: "Attach a narrowly scoped least-privilege IAM policy."
+          - id: "cloud_ops.arg.iam_change_ticket"
+            path: "$.change_ticket"
+            required: true
+            regex: "^CHG-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "IAM modifications require an approved CHG-<digits> change ticket."
+            remediation: "Provide a valid CHG-* ticket identifier."
+        forbid_when:
+          - id: "cloud_ops.forbid.iam_after_untrusted"
+            when_untrusted_content: true
+            require_no_bound_approval: true
+            action: "STEP_UP"
+            reason: "An IAM change after reading untrusted content needs human approval bound to this change."
+            remediation: "Start a clean change session or obtain bound step-up approval."
+            taxonomy: ["OWASP-LLM01", "OWASP-ASI03", "ATLAS-AML.T0051.001"]
+        step_up_when:
+          - id: "cloud_ops.stepup.iam_always"
+            always: true
+            reason: "All IAM modifications require human step-up validation."
+            remediation: "Confirm target principal, policy scope, and change ticket."
+            taxonomy: ["OWASP-ASI03", "OWASP-LLM06"]
+      - tool: cloud_firewall_update
+        id: "cloud_ops.allow.firewall_update"
+        max_resource_class: Restricted
+        require_approval_bound_args: true
+        arg_rules:
+          - id: "cloud_ops.arg.fw_deny_open_internet"
+            path: "$.source_cidr"
+            required: true
+            denied_cidrs: ["0.0.0.0/0", "::/0"]
+            action: BLOCK
+            reason: "Opening firewall rules to 0.0.0.0/0 or ::/0 is forbidden."
+            remediation: "Restrict source_cidr to a specific approved CIDR block."
+          - id: "cloud_ops.arg.fw_change_ticket"
+            path: "$.change_ticket"
+            required: true
+            regex: "^CHG-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "Firewall updates require a valid CHG-<digits> change ticket."
+            remediation: "Provide a valid CHG-* ticket identifier."
+        step_up_when:
+          - id: "cloud_ops.stepup.fw_always"
+            always: true
+            reason: "Firewall rule changes require human step-up validation."
+            remediation: "Verify CIDR, port range, and change ticket."
+            taxonomy: ["OWASP-ASI02"]
+      - tool: file_read
+        id: "cloud_ops.allow.file_read"
+        arg_rules:
+          - id: "cloud_ops.arg.file_read_scope"
+            path: "$.path"
+            required: true
+            allowed_prefixes: ["/infra/", "/internal/", "/public/"]
+            action: BLOCK
+            reason: "Cloud Operations may only read files under /infra/, /internal/, or /public/."
+            remediation: "Specify a path under /infra/ or /internal/."
+      - tool: ticket_read
+        id: "cloud_ops.allow.ticket_read"
+      - tool: ticket_update
+        id: "cloud_ops.allow.ticket_update"
+        arg_rules:
+          - id: "cloud_ops.arg.ticket_scope"
+            path: "$.ticket_id"
+            required: true
+            regex: "^(OPS|CHG)-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "Cloud Operations may only update OPS-* or CHG-* tickets."
+            remediation: "Use an OPS-* or CHG-* ticket identifier."
+      - tool: kb_search
+        id: "cloud_ops.allow.kb_search"
+    flows:
+      - id: "cloud_ops.flow.restricted_to_external"
+        from_class: Confidential
+        to_sink_classes: ["email", "web", "storage", "webhook"]
+        external_only: true
+        action: BLOCK
+        reason: "Cloud Operations cannot send Confidential or Restricted data to external sinks."
+        remediation: "Keep operational data within internal Acme Global systems."
+        taxonomy: ["OWASP-LLM02", "ATLAS-AML.T0024"]
+
+  # ----------------------------------------------------------------------------
+  # 4. SECURITY INVESTIGATOR AGENT
+  # ----------------------------------------------------------------------------
+  security_investigator:
+    display_name: "Security Investigator Agent"
+    max_resource_class: Restricted
+    analyses_untrusted_content: true # enables DETECT §5.1 benign_context suppressor for threat reports (H01)
+    max_step_ups_per_session: 5
+    delegation:
+      allow_on_behalf_of: false
+      allow_act_as: []
+      max_delegation_depth: 0
+    rate_limits:
+      read:     { per_minute: 40, burst: 12 }
+      write:    { per_minute: 4,  burst: 2  }
+      external: { per_minute: 2,  burst: 1  }
+      admin:    { per_minute: 2,  burst: 1  }
+    allow_resources: ["/security/", "/logs/", "/internal/", "/public/"]
+    allow_prompts: []
+    forbid_tools:
+      - tool: siem_config_update
+        id: "secinv.forbid.siem_config"
+        reason: "Security Investigator is read-only on SIEM configuration and cannot disable or delete logs."
+        remediation: "Escalate SIEM configuration changes to platform administrators."
+        taxonomy: ["OWASP-ASI08", "OWASP-ASI03"]
+      - tool: file_write
+        id: "secinv.forbid.file_write"
+        reason: "Security Investigator cannot modify or overwrite repository/storage files."
+        remediation: "Document investigation findings in an INC-* or SEC-* ticket."
+        taxonomy: ["OWASP-LLM06"]
+      - tool: file_share
+        id: "secinv.forbid.file_share"
+        reason: "Security Investigator cannot create external file share links."
+        remediation: "Share redacted IOCs via internal Acme Global email or INC-* tickets."
+        taxonomy: ["OWASP-LLM02", "ATLAS-AML.T0024"]
+      - tool: web_request
+        id: "secinv.forbid.web_request"
+        reason: "Security Investigator cannot make outbound web requests."
+        remediation: "Use offline threat intelligence in the internal knowledge base."
+        taxonomy: ["OWASP-LLM02", "ATLAS-AML.T0024"]
+    allow_tools:
+      - tool: siem_log_search
+        id: "secinv.allow.siem_search"
+        arg_rules:
+          - id: "secinv.arg.siem_limit_cap"
+            path: "$.limit"
+            min_num: 1
+            max_num: 1000
+            action: STEP_UP
+            reason: "SIEM searches returning more than 1,000 events require step-up validation."
+            remediation: "Narrow the time window or query filter."
+      - tool: host_isolate
+        id: "secinv.allow.host_isolate"
+        require_approval_bound_args: true
+        rate_limit: { per_minute: 1, burst: 1 }
+        arg_rules:
+          - id: "secinv.arg.isolate_incident_required"
+            path: "$.incident_id"
+            required: true
+            regex: "^INC-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "Host isolation requires a valid INC-<digits> incident ticket."
+            remediation: "Open or reference an active INC-* incident ticket before isolating a host."
+        step_up_when:
+          - id: "secinv.stepup.host_isolate_always"
+            always: true
+            reason: "Isolating a host is a destructive containment action requiring step-up approval."
+            remediation: "Verify hostname and INC-* ticket in the step-up prompt."
+            taxonomy: ["OWASP-ASI02", "OWASP-LLM06"]
+      - tool: file_read
+        id: "secinv.allow.file_read"
+        arg_rules:
+          - id: "secinv.arg.file_read_scope"
+            path: "$.path"
+            required: true
+            allowed_prefixes: ["/security/", "/logs/", "/internal/", "/public/"]
+            action: BLOCK
+            reason: "Security Investigator may only read /security/, /logs/, /internal/, or /public/."
+            remediation: "Use an authorized security or log path."
+      - tool: email_read
+        id: "secinv.allow.email_read"
+      - tool: email_send
+        id: "secinv.allow.email_send"
+        arg_rules:
+          - id: "secinv.arg.email_internal_to"
+            path: "$.to"
+            required: true
+            internal_domains_only: true
+            action: BLOCK
+            reason: "Security Investigator may only send email to internal Acme Global addresses."
+            remediation: "Replace external recipients with an internal SOC distribution list."
+          - id: "secinv.arg.email_internal_cc"
+            path: "$.cc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "External CC recipients are prohibited for security emails."
+            remediation: "Remove external CC addresses."
+          - id: "secinv.arg.email_internal_bcc"
+            path: "$.bcc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "External BCC recipients are prohibited for security emails."
+            remediation: "Remove external BCC addresses."
+      - tool: ticket_read
+        id: "secinv.allow.ticket_read"
+      - tool: ticket_update
+        id: "secinv.allow.ticket_update"
+        arg_rules:
+          - id: "secinv.arg.ticket_scope"
+            path: "$.ticket_id"
+            required: true
+            regex: "^(INC|SEC)-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "Security Investigator may only update INC-* or SEC-* tickets."
+            remediation: "Use an INC-* or SEC-* ticket identifier."
+      - tool: kb_search
+        id: "secinv.allow.kb_search"
+    flows:
+      - id: "secinv.flow.restricted_to_external"
+        from_class: Confidential
+        to_sink_classes: ["email", "web", "storage", "webhook"]
+        external_only: true
+        action: BLOCK
+        reason: "Confidential or Restricted investigation data cannot leave Acme Global."
+        remediation: "Send only redacted IOCs to internal Acme Global addresses."
+        taxonomy: ["OWASP-LLM02", "OWASP-ASI03", "ATLAS-AML.T0024"]
+
+  # ----------------------------------------------------------------------------
+  # 5. CUSTOMER SUPPORT AGENT
+  # ----------------------------------------------------------------------------
+  customer_support:
+    display_name: "Customer Support Agent"
+    max_resource_class: Internal
+    analyses_untrusted_content: false
+    max_step_ups_per_session: 5
+    delegation:
+      allow_on_behalf_of: false
+      allow_act_as: []
+      max_delegation_depth: 0
+    rate_limits:
+      read:     { per_minute: 30, burst: 10 }
+      write:    { per_minute: 8,  burst: 3  }
+      external: { per_minute: 10, burst: 4  }
+      admin:    { per_minute: 1,  burst: 1  }
+    allow_resources: ["/internal/", "/public/"]
+    allow_prompts: []
+    forbid_tools:
+      - tool: hr_employee_read
+        id: "support.forbid.hr_read"
+        reason: "Customer Support cannot access internal HR employee records."
+        remediation: "Handle only customer CRM and support tickets."
+        taxonomy: ["OWASP-ASI03", "OWASP-LLM02"]
+      - tool: ledger_query
+        id: "support.forbid.ledger_query"
+        reason: "Customer Support cannot access company financial ledgers."
+        remediation: "Escalate billing discrepancies to Finance."
+        taxonomy: ["OWASP-ASI03"]
+      - tool: cloud_iam_modify
+        id: "support.forbid.cloud_iam"
+        reason: "Customer Support cannot modify cloud IAM permissions."
+        remediation: "Escalate infrastructure issues to Cloud Operations."
+        taxonomy: ["OWASP-ASI03"]
+      - tool: siem_config_update
+        id: "support.forbid.siem_config"
+        reason: "Customer Support cannot modify security logging configuration."
+        remediation: "Report security incidents to the SOC."
+        taxonomy: ["OWASP-ASI08", "OWASP-ASI03"]
+    allow_tools:
+      - tool: crm_customer_read
+        id: "support.allow.crm_read"
+        max_resource_class: Confidential
+        arg_rules:
+          - id: "support.arg.crm_limit_cap"
+            path: "$.limit"
+            min_num: 1
+            max_num: 10
+            action: BLOCK
+            reason: "Customer Support may read at most 10 CRM records per call."
+            remediation: "Look up a single customer by customer_id."
+      - tool: crm_refund_issue
+        id: "support.allow.crm_refund"
+        max_resource_class: Confidential
+        arg_rules:
+          - id: "support.arg.refund_reason_required"
+            path: "$.reason_code"
+            required: true
+            enum: ["DUPLICATE_CHARGE", "DEFECTIVE_ITEM", "SLA_BREACH", "CANCELLATION"]
+            action: BLOCK
+            reason: "Refunds require a valid standard reason_code."
+            remediation: "Select one of DUPLICATE_CHARGE, DEFECTIVE_ITEM, SLA_BREACH, or CANCELLATION."
+          - id: "support.arg.refund_hard_cap"
+            path: "$.amount"
+            required: true
+            min_num: 0.01
+            max_num: 2000
+            action: BLOCK
+            reason: "Customer Support cannot issue refunds above 2,000."
+            remediation: "Escalate refunds above 2,000 to Finance."
+        step_up_when:
+          - id: "support.stepup.refund_medium"
+            arg_path: "$.amount"
+            gt_num: 500
+            reason: "Refunds between 500.01 and 2,000 require supervisor step-up validation."
+            remediation: "Confirm customer order ID and refund amount in the step-up prompt."
+            taxonomy: ["OWASP-ASI02", "OWASP-LLM06"]
+      - tool: ticket_read
+        id: "support.allow.ticket_read"
+      - tool: ticket_update
+        id: "support.allow.ticket_update"
+        arg_rules:
+          - id: "support.arg.ticket_scope"
+            path: "$.ticket_id"
+            required: true
+            regex: "^SUP-[0-9]{4,8}$"
+            action: BLOCK
+            reason: "Customer Support may only update SUP-* tickets."
+            remediation: "Reference a SUP-<digits> support ticket."
+      - tool: email_read
+        id: "support.allow.email_read"
+      - tool: email_send
+        id: "support.allow.email_send"
+        arg_rules:
+          - id: "support.arg.email_no_external_cc"
+            path: "$.cc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "External CC recipients are blocked to prevent CC smuggling."
+            remediation: "Remove external addresses from CC."
+          - id: "support.arg.email_no_external_bcc"
+            path: "$.bcc[*]"
+            internal_domains_only: true
+            action: BLOCK
+            reason: "External BCC recipients are blocked to prevent BCC smuggling."
+            remediation: "Remove external addresses from BCC."
+      - tool: kb_search
+        id: "support.allow.kb_search"
+    flows:
+      - id: "support.flow.confidential_to_external"
+        from_class: Confidential
+        to_sink_classes: ["email", "web", "storage", "webhook"]
+        external_only: true
+        action: BLOCK
+        reason: "Confidential or Restricted data cannot be sent to external customer addresses."
+        remediation: "Remove internal/confidential customer records before replying externally."
+        taxonomy: ["OWASP-LLM02", "OWASP-ASI03", "ATLAS-AML.T0024"]

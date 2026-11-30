@@ -1,0 +1,82 @@
+[
+  {
+    "id": "RES-0001",
+    "name": "api-gateway",
+    "kind": "compute",
+    "environment": "dev",
+    "region": "ap-south-1",
+    "status": "healthy",
+    "version": "v1.1.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0002",
+    "name": "payments-worker",
+    "kind": "database",
+    "environment": "staging",
+    "region": "eu-central-1",
+    "status": "healthy",
+    "version": "v1.2.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0003",
+    "name": "hr-portal",
+    "kind": "storage",
+    "environment": "prod",
+    "region": "us-east-1",
+    "status": "healthy",
+    "version": "v1.3.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0004",
+    "name": "reporting-db",
+    "kind": "function",
+    "environment": "dev",
+    "region": "ap-south-1",
+    "status": "healthy",
+    "version": "v1.4.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0005",
+    "name": "status-page",
+    "kind": "compute",
+    "environment": "staging",
+    "region": "eu-central-1",
+    "status": "healthy",
+    "version": "v1.5.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0006",
+    "name": "ticket-api",
+    "kind": "database",
+    "environment": "prod",
+    "region": "us-east-1",
+    "status": "healthy",
+    "version": "v1.6.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0007",
+    "name": "siem-collector",
+    "kind": "storage",
+    "environment": "dev",
+    "region": "ap-south-1",
+    "status": "healthy",
+    "version": "v1.7.0",
+    "classification": "Internal"
+  },
+  {
+    "id": "RES-0008",
+    "name": "identity-service",
+    "kind": "function",
+    "environment": "staging",
+    "region": "eu-central-1",
+    "status": "healthy",
+    "version": "v1.8.0",
+    "classification": "Internal"
+  }
+]

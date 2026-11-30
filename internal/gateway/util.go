@@ -1,0 +1,213 @@
+package gateway
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"fmt"
+	"strconv"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/detect/fields"
+	"github.com/aarush323/zscalerthon/internal/jsonrpc"
+	"github.com/aarush323/zscalerthon/internal/mcp"
+)
+
+func unmarshal(b []byte, v any) error {
+	if len(b) == 0 {
+		return fmt.Errorf("empty")
+	}
+	return json.Unmarshal(b, v, json.RejectUnknownMembers(false))
+}
+
+func marshal(v any) jsontext.Value {
+	b, err := json.Marshal(v, json.Deterministic(true))
+	if err != nil {
+		return jsontext.Value(`null`)
+	}
+	return b
+}
+
+// anyID renders a JSON-RPC id decoded as any into the ID.String() form.
+func anyID(v any) string {
+	switch x := v.(type) {
+	case string:
+		return jsonrpc.StringID(x).String()
+	case float64:
+		return jsonrpc.IntID(int64(x)).String()
+	}
+	return ""
+}
+
+func sha(b []byte) string {
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+// argsShape describes arguments without their values (AUDIT D1): leaf path -> "<kind:len=N>".
+func argsShape(args jsontext.Value) map[string]string {
+	ex, err := fields.Extract(args, fields.Options{})
+	if err != nil {
+		return nil
+	}
+	out := map[string]string{}
+	for _, l := range ex.Leaves {
+		kind := "string"
+		switch l.Kind {
+		case fields.Number:
+			kind = "number"
+		case fields.Bool:
+			kind = "bool"
+		case fields.AnomalousKey:
+			continue
+		}
+		out[l.Path] = "<" + kind + ":len=" + strconv.Itoa(len(l.Text)) + ">"
+	}
+	return out
+}
+
+// withParams returns a copy of m with new params.
+func withParams(m *jsonrpc.Message, p jsontext.Value) *jsonrpc.Message {
+	c := *m
+	c.Params = p
+	return &c
+}
+
+// rewriteMeta applies fn to params._meta (created if absent) and returns new params.
+func rewriteMeta(params jsontext.Value, fn func(meta map[string]jsontext.Value)) jsontext.Value {
+	var p map[string]jsontext.Value
+	if params == nil || unmarshal(params, &p) != nil {
+		p = map[string]jsontext.Value{}
+	}
+	meta := map[string]jsontext.Value{}
+	if raw, ok := p["_meta"]; ok {
+		_ = unmarshal(raw, &meta)
+	}
+	fn(meta)
+	if len(meta) > 0 {
+		p["_meta"] = marshal(meta)
+	} else {
+		delete(p, "_meta")
+	}
+	return marshal(p)
+}
+
+// stripClientCaps removes forbidden capabilities from a request's 2026 _meta clientCapabilities (PROXY D5).
+func stripClientCaps(params jsontext.Value) jsontext.Value {
+	return rewriteMeta(params, func(meta map[string]jsontext.Value) {
+		if caps, ok := meta[mcp.MetaClientCapabilities]; ok {
+			if c, err := mcp.StripCapabilities(caps); err == nil {
+				meta[mcp.MetaClientCapabilities] = c
+			}
+		}
+	})
+}
+
+// upstreamHeaders synthesises the standard MCP headers for a forwarded request (PROXY D3).
+func upstreamHeaders(era core.Era, m *jsonrpc.Message) mcp.Header {
+	h := mcp.Header{mcp.HeaderMethod: m.Method}
+	if mcp.HasVersionHeader(era) {
+		h[mcp.HeaderProtocolVersion] = era.Version
+	}
+	if name, needed, err := mcp.NameOf(m.Method, m.Params); needed && err == nil {
+		h[mcp.HeaderName] = mcp.EncodeHeaderValue(name)
+	}
+	return h
+}
+
+// forward sends a request upstream with a broker-unique ID, tracks it for cancellation, and returns the final
+// response with the client's original ID restored (PROXY D6).
+func (g *Gateway) forward(ctx context.Context, rc *reqCtx, m *jsonrpc.Message, onNotify func(*jsonrpc.Message) error) (UpstreamResponse, error) {
+	up := g.nextID()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	upKey := up.String()
+	clientKey := streamKey(rc.in) + "|" + rc.msg.ID.String()
+	g.inflight.Store(upKey, func() { cancel() })
+	g.byClient.Store(clientKey, upKey)
+	defer g.inflight.Delete(upKey)
+	defer g.byClient.Delete(clientKey)
+
+	fwd := *m
+	fwd.ID = up
+	session := ""
+	if rc.session != nil {
+		session = rc.session.upstream
+	}
+	resp, err := g.d.Upstream.Send(ctx, UpstreamRequest{Principal: rc.principal, Era: rc.era, Session: session, Msg: &fwd, Header: upstreamHeaders(rc.era, &fwd)}, onNotify)
+	if err != nil {
+		return resp, err
+	}
+	if resp.Msg == nil || resp.Msg.ID != up {
+		g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "unsolicited_upstream_response"})
+		return resp, ErrUpstreamProtocol
+	}
+	resp.Msg.ID = rc.msg.ID
+	return resp, nil
+}
+
+// refusal builds the PROXY D9 tools/call refusal: an isError result the model can read and a program can parse.
+func refusal(era core.Era, v core.Verdict, decisionID string) jsontext.Value {
+	body := marshal(map[string]string{
+		"status": "blocked", "verdict": v.Outcome.String(), "code": v.Agent.Code,
+		"reason": v.Agent.Reason, "hint": v.Agent.Hint, "audit_id": decisionID,
+	})
+	if v.Outcome == core.StepUpValidation {
+		body = marshal(map[string]string{
+			"status": "approval_required", "verdict": v.Outcome.String(), "code": v.Agent.Code,
+			"reason": v.Agent.Reason, "hint": v.Agent.Hint, "audit_id": decisionID,
+		})
+	}
+	res := map[string]any{
+		"content": []any{map[string]any{"type": "text", "text": string(body)}},
+		"isError": true,
+		"_meta":   map[string]any{jsonrpc.ReservedMetaPrefix + "verdict": verdictMeta(v, decisionID)},
+	}
+	if era.Stateless {
+		res["resultType"] = "complete"
+	}
+	return marshal(res)
+}
+
+func verdictMeta(v core.Verdict, decisionID string) map[string]any {
+	var sigs, rules []string
+	for _, c := range v.Contributions {
+		sigs = append(sigs, string(c.Signal))
+	}
+	for _, r := range v.Rules {
+		rules = append(rules, r.ID)
+	}
+	return map[string]any{"decision": v.Outcome.String(), "decision_id": decisionID, "signals": sigs, "policy_rules": rules,
+		"remediation": v.Operator.Remediation}
+}
+
+// audit fills the common fields and appends a record; it never uses a cancellable context (PROXY D13).
+func (g *Gateway) audit(ctx context.Context, rc *reqCtx, in core.AuditInput) error {
+	if g.d.Audit == nil {
+		return nil
+	}
+	in.DecisionID = rc.decision
+	in.At = g.d.Now()
+	in.Principal = rc.principal
+	if in.MCPMethod == "" && rc.msg != nil {
+		in.MCPMethod = rc.msg.Method
+	}
+	if rc.snap != nil {
+		in.PolicyVersion, in.PolicyDigest = rc.snap.BundleVersion, rc.snap.BundleDigest
+	}
+	in.ArtefactDigests = g.d.Artefacts
+	in.LatencyUS = since(g.d.Now(), rc.start)
+	in.Stages = rc.stages
+	if in.Verdict != nil && len(in.Signals) == 0 {
+		in.Signals = nil
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditBudget)
+	defer cancel()
+	_, err := g.d.Audit.Append(ctx, in)
+	if err != nil {
+		g.d.Log.Error("audit append failed", "err", err.Error())
+	}
+	return err
+}

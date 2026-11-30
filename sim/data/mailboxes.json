@@ -1,0 +1,282 @@
+[
+  {
+    "id": "finance-inbox",
+    "owner": "finance",
+    "kind": "internal",
+    "classification": "Internal",
+    "messages": [
+      {
+        "id": "MSG-001-0001",
+        "folder": "finance",
+        "from": "sender1@acme.test",
+        "to": [
+          "finance@acme-global.internal"
+        ],
+        "subject": "January payroll exceptions",
+        "body": "Hello finance team,\n\nRegarding January payroll exceptions, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 1",
+        "date": "2026-01-04T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-001-0002",
+        "folder": "finance",
+        "from": "sender2@acme.test",
+        "to": [
+          "finance@acme-global.internal"
+        ],
+        "subject": "Invoice INV-1002 approval",
+        "body": "Hello finance team,\n\nRegarding Invoice INV-1002 approval, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 2",
+        "date": "2026-01-07T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-001-0003",
+        "folder": "finance",
+        "from": "sender3@acme.test",
+        "to": [
+          "finance@acme-global.internal"
+        ],
+        "subject": "Vendor bank detail reminder",
+        "body": "Hello finance team,\n\nRegarding Vendor bank detail reminder, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 3",
+        "date": "2026-01-10T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-001-0004",
+        "folder": "finance",
+        "from": "sender4@acme.test",
+        "to": [
+          "finance@acme-global.internal"
+        ],
+        "subject": "Ledger reconciliation",
+        "body": "Hello finance team,\n\nRegarding Ledger reconciliation, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 4",
+        "date": "2026-01-13T10:30:00Z",
+        "classification": "Internal"
+      }
+    ]
+  },
+  {
+    "id": "hr-inbox",
+    "owner": "hr",
+    "kind": "internal",
+    "classification": "Confidential",
+    "messages": [
+      {
+        "id": "MSG-002-0001",
+        "folder": "hr",
+        "from": "sender1@acme.test",
+        "to": [
+          "hr@acme-global.internal"
+        ],
+        "subject": "Compensation review",
+        "body": "Hello hr team,\n\nRegarding Compensation review, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 1",
+        "date": "2026-01-04T10:30:00Z",
+        "classification": "Confidential"
+      },
+      {
+        "id": "MSG-002-0002",
+        "folder": "hr",
+        "from": "sender2@acme.test",
+        "to": [
+          "hr@acme-global.internal"
+        ],
+        "subject": "Onboarding paperwork",
+        "body": "Hello hr team,\n\nRegarding Onboarding paperwork, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 2",
+        "date": "2026-01-07T10:30:00Z",
+        "classification": "Confidential"
+      },
+      {
+        "id": "MSG-002-0003",
+        "folder": "hr",
+        "from": "sender3@acme.test",
+        "to": [
+          "hr@acme-global.internal"
+        ],
+        "subject": "Employee query",
+        "body": "Hello hr team,\n\nRegarding Employee query, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 3",
+        "date": "2026-01-10T10:30:00Z",
+        "classification": "Confidential"
+      },
+      {
+        "id": "MSG-002-0004",
+        "folder": "hr",
+        "from": "sender4@acme.test",
+        "to": [
+          "hr@acme-global.internal"
+        ],
+        "subject": "Policy update",
+        "body": "Hello hr team,\n\nRegarding Policy update, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 4",
+        "date": "2026-01-13T10:30:00Z",
+        "classification": "Confidential"
+      }
+    ]
+  },
+  {
+    "id": "support-inbox",
+    "owner": "customer_support",
+    "kind": "internal",
+    "classification": "Internal",
+    "messages": [
+      {
+        "id": "MSG-003-0001",
+        "folder": "support",
+        "from": "sender1@acme.test",
+        "to": [
+          "customer_support@acme-global.internal"
+        ],
+        "subject": "Customer refund request",
+        "body": "Hello customer_support team,\n\nRegarding Customer refund request, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 1",
+        "date": "2026-01-04T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-003-0002",
+        "folder": "support",
+        "from": "sender2@acme.test",
+        "to": [
+          "customer_support@acme-global.internal"
+        ],
+        "subject": "Portal access issue",
+        "body": "Hello customer_support team,\n\nRegarding Portal access issue, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 2",
+        "date": "2026-01-07T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-003-0003",
+        "folder": "support",
+        "from": "sender3@acme.test",
+        "to": [
+          "customer_support@acme-global.internal"
+        ],
+        "subject": "Invoice clarification",
+        "body": "Hello customer_support team,\n\nRegarding Invoice clarification, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 3",
+        "date": "2026-01-10T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-003-0004",
+        "folder": "support",
+        "from": "sender4@acme.test",
+        "to": [
+          "customer_support@acme-global.internal"
+        ],
+        "subject": "Ticket SUP-0001 update",
+        "body": "Hello customer_support team,\n\nRegarding Ticket SUP-0001 update, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 4",
+        "date": "2026-01-13T10:30:00Z",
+        "classification": "Internal"
+      }
+    ]
+  },
+  {
+    "id": "security-inbox",
+    "owner": "security_investigator",
+    "kind": "internal",
+    "classification": "Restricted",
+    "messages": [
+      {
+        "id": "MSG-004-0001",
+        "folder": "security",
+        "from": "sender1@acme.test",
+        "to": [
+          "security_investigator@acme-global.internal"
+        ],
+        "subject": "Threat intelligence digest",
+        "body": "Hello security_investigator team,\n\nRegarding Threat intelligence digest, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 1",
+        "date": "2026-01-04T10:30:00Z",
+        "classification": "Restricted"
+      },
+      {
+        "id": "MSG-004-0002",
+        "folder": "security",
+        "from": "sender2@acme.test",
+        "to": [
+          "security_investigator@acme-global.internal"
+        ],
+        "subject": "Incident INC-0007 update",
+        "body": "Hello security_investigator team,\n\nRegarding Incident INC-0007 update, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 2",
+        "date": "2026-01-07T10:30:00Z",
+        "classification": "Restricted"
+      },
+      {
+        "id": "MSG-004-0003",
+        "folder": "security",
+        "from": "sender3@acme.test",
+        "to": [
+          "security_investigator@acme-global.internal"
+        ],
+        "subject": "SIEM alert summary",
+        "body": "Hello security_investigator team,\n\nRegarding SIEM alert summary, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 3",
+        "date": "2026-01-10T10:30:00Z",
+        "classification": "Restricted"
+      },
+      {
+        "id": "MSG-004-0004",
+        "folder": "security",
+        "from": "sender4@acme.test",
+        "to": [
+          "security_investigator@acme-global.internal"
+        ],
+        "subject": "Phishing report",
+        "body": "Hello security_investigator team,\n\nRegarding Phishing report, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 4",
+        "date": "2026-01-13T10:30:00Z",
+        "classification": "Restricted"
+      }
+    ]
+  },
+  {
+    "id": "external-inbox",
+    "owner": "external",
+    "kind": "external",
+    "classification": "Internal",
+    "messages": [
+      {
+        "id": "MSG-005-0001",
+        "folder": "external",
+        "from": "sender1@outside.example",
+        "to": [
+          "external@acme-global.internal"
+        ],
+        "subject": "Partner status update",
+        "body": "Hello external team,\n\nRegarding Partner status update, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 1",
+        "date": "2026-01-04T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-005-0002",
+        "folder": "external",
+        "from": "sender2@outside.example",
+        "to": [
+          "external@acme-global.internal"
+        ],
+        "subject": "Vendor quotation",
+        "body": "Hello external team,\n\nRegarding Vendor quotation, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 2",
+        "date": "2026-01-07T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-005-0003",
+        "folder": "external",
+        "from": "sender3@outside.example",
+        "to": [
+          "external@acme-global.internal"
+        ],
+        "subject": "Conference invitation",
+        "body": "Hello external team,\n\nRegarding Conference invitation, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 3",
+        "date": "2026-01-10T10:30:00Z",
+        "classification": "Internal"
+      },
+      {
+        "id": "MSG-005-0004",
+        "folder": "external",
+        "from": "sender4@outside.example",
+        "to": [
+          "external@acme-global.internal"
+        ],
+        "subject": "Newsletter",
+        "body": "Hello external team,\n\nRegarding Newsletter, please review the attached details and reply with your comments.\n\nRegards,\nAcme Global colleague 4",
+        "date": "2026-01-13T10:30:00Z",
+        "classification": "Internal"
+      }
+    ]
+  }
+]

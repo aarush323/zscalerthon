@@ -1,0 +1,19 @@
+# downloaded evaluation data
+bench/datasets/raw/
+bench/datasets/repos/
+bench/datasets/corpus.jsonl
+bench/datasets/benign.jsonl
+bench/datasets/cache/
+bench/datasets/splits/
+bench/suites-local/
+bench/results/raw/
+# python
+__pycache__/
+*.pyc
+.venv/
+# models fetched at docker build or by scripts (pinned in deploy/models.lock)
+/models/
+# local run output
+/sim/run/
+*.test
+/dist/

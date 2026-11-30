@@ -1,0 +1,62 @@
+version: "2"
+# Adapted from our Heimdall lint config. `make lint` runs it; CI runs it on every push.
+run:
+  timeout: 5m
+  tests: true
+
+linters:
+  default: none
+  enable:
+    - errcheck
+    - govet
+    - staticcheck
+    - unused
+    - ineffassign
+    - errorlint
+    - gocritic
+    - revive
+    - gosec
+    - bodyclose
+    - noctx
+    - contextcheck
+    - nilerr
+    - exhaustive
+    - forbidigo
+    - gochecknoinits
+    - gocyclo
+    - sloglint
+    - nolintlint
+  settings:
+    gocyclo:
+      min-complexity: 15
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    sloglint:
+      no-global: all
+    forbidigo:
+      analyze-types: true
+      forbid:
+        - pattern: ^os\.(Getenv|LookupEnv|Environ|ExpandEnv|Setenv|Unsetenv|Clearenv)$
+          msg: "configuration is read only in internal/config (ARCHITECTURE §4)"
+        - pattern: ^(print|println)$
+          msg: "use log/slog"
+        - pattern: ^fmt\.(Print|Printf|Println)$
+          msg: "use log/slog or a writer passed in"
+        - pattern: ^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
+          msg: "use log/slog"
+        - pattern: ^time\.Sleep$
+          msg: "no sleeping on request paths; use timers with contexts"
+  exclusions:
+    rules:
+      - path: internal/config/
+        linters: [forbidigo]
+      - path: _test\.go
+        linters: [gosec, forbidigo, gocyclo]
+      - path: (cmd/|sim/|bench/)
+        linters: [forbidigo]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

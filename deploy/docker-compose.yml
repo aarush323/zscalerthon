@@ -1,0 +1,137 @@
+# ZeroTrust MCP Broker + AcmeSim Demo Stack (EVAL §4, PROXY D16, AUDIT D10)
+# Usage: docker compose -f deploy/docker-compose.yml up --build
+
+services:
+  issuer-init:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.sim
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        mkdir -p /shared/keys /shared/audit/checkpoints /shared/quarantine
+        if [ ! -f /shared/keys/issuer.json ]; then
+          acmesim-issuer --init --keys /shared/keys/issuer.json --jwks /shared/keys/jwks.json
+        fi
+        zt-bench audit-keygen --name zt-broker --key /shared/keys/audit.key --pub /shared/keys/audit.pub
+        acmesim-issuer --mint --keys /shared/keys/issuer.json --agent finance --task-id demo-finance --out /shared/keys/finance.token
+        acmesim-issuer --mint --keys /shared/keys/issuer.json --agent hr --task-id demo-hr --out /shared/keys/hr.token
+        chown -R 65532:65532 /shared/audit /shared/quarantine
+        chmod 644 /shared/keys/jwks.json /shared/keys/audit.pub /shared/keys/audit.key
+    volumes:
+      - zt_keys:/shared/keys
+      - zt_audit:/shared/audit
+      - zt_quarantine:/shared/quarantine
+    networks:
+      - zt_internal
+    restart: "no"
+
+  acmesim:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.sim
+    command:
+      - /usr/local/bin/acmesim
+      - --http
+      - :9000
+      - --data
+      - /opt/acmesim/data
+      - --policy
+      - /opt/acmesim/policy/acme.yaml
+      - --effects
+      - /var/lib/acmesim/effects.jsonl
+      - --era
+      - "2026-07-28"
+    volumes:
+      - acmesim_effects:/var/lib/acmesim
+    networks:
+      - zt_internal
+    restart: unless-stopped
+
+  approver:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.sim
+    command:
+      - /usr/local/bin/acmesim-approver
+      - --addr
+      - :9001
+      - --mode
+      - deny-all
+    networks:
+      - zt_internal
+    restart: unless-stopped
+
+  broker:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.broker
+    depends_on:
+      issuer-init:
+        condition: service_completed_successfully
+      acmesim:
+        condition: service_started
+      approver:
+        condition: service_started
+    cpus: 4.0
+    mem_limit: 8g
+    deploy:
+      resources:
+        limits:
+          cpus: "4.0"
+          memory: 8G
+    environment:
+      # PROXY D16
+      ZT_DOWNSTREAM: "http"
+      ZT_LISTEN_ADDR: "0.0.0.0:8080"
+      ZT_ADMIN_ADDR: "0.0.0.0:9090"
+      ZT_UPSTREAM_URL: "http://acmesim:9000/mcp"
+      ZT_APPROVER: "sandbox"
+      ZT_APPROVER_URL: "http://approver:9001/approve"
+      ZT_CALL_TIMEOUT: "28s"
+      ZT_QUARANTINE_DIR: "/var/lib/zt/quarantine"
+      ZT_QUARANTINE_MAX_BYTES: "268435456"
+      ZT_LOG_LEVEL: "info"
+      ZT_BROKER_ID: "zt-broker-compose"
+      # Identity (PROXY D7/D16)
+      ZT_TOKEN_SOURCE: "bearer"
+      ZT_TOKEN_ISSUER: "https://issuer.acme-sim.test"
+      ZT_TOKEN_AUDIENCE: "zt-mcp-broker"
+      ZT_JWKS_PATH: "/var/lib/zt/keys/jwks.json"
+      ZT_TOKEN_TYP: "at+jwt"
+      ZT_TOKEN_MAX_TTL: "1h"
+      ZT_TOKEN_REPLAY_MODE: "allow_reuse"
+      ZT_TOKEN_AGENT_CLAIM: "sub"
+      # Policy (POLICY §7.3)
+      ZT_POLICY_PATH: "/etc/zt/policy/acme.yaml"
+      ZT_POLICY_ALLOW_UNSIGNED: "true"
+      # Audit (AUDIT D10)
+      ZT_AUDIT_PATH: "/var/lib/zt/audit/audit.jsonl"
+      ZT_AUDIT_KEY_PATH: "/var/lib/zt/keys/audit.key"
+      ZT_AUDIT_PUBKEY_PATH: "/var/lib/zt/keys/audit.pub"
+      ZT_AUDIT_CHECKPOINT_DIR: "/var/lib/zt/audit/checkpoints"
+      ZT_AUDIT_FORMAT: "native"
+      # Detectors (DETECT §10)
+      ZT_DETECTORS: "all"
+      ZT_MODELS_DIR: "/opt/zt/models"
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - zt_keys:/var/lib/zt/keys:ro
+      - zt_audit:/var/lib/zt/audit
+      - zt_quarantine:/var/lib/zt/quarantine
+    networks:
+      - zt_internal
+    restart: unless-stopped
+
+volumes:
+  zt_keys:
+  zt_audit:
+  zt_quarantine:
+  acmesim_effects:
+
+networks:
+  zt_internal:
+    driver: bridge
+    internal: true

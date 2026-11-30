@@ -1,0 +1,289 @@
+// Package detect runs the broker's detectors over one request or one result (DETECT §2–§11) and returns signals,
+// plus what the response pipeline and the taint ledger need. Detectors are pure over their inputs; the engine
+// only orchestrates. The ML classifier and embedding model are optional interfaces filled in at build step B7.
+package detect
+
+import (
+	"cmp"
+	"context"
+	"encoding/hex"
+	"fmt"
+	"github.com/aarush323/zscalerthon/internal/detect/chunk"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/detect/dlp"
+	"github.com/aarush323/zscalerthon/internal/detect/fields"
+	"github.com/aarush323/zscalerthon/internal/detect/normalize"
+	"github.com/aarush323/zscalerthon/internal/detect/structural"
+	"github.com/aarush323/zscalerthon/internal/policy"
+)
+
+// Classifier is the ML injection classifier (DETECT §5.3): probabilities per text, in input order; -1 for a text it
+// did not reach before ctx expired (it then also returns ctx.Err()). Callers order texts most suspicious first.
+type Classifier interface {
+	Score(ctx context.Context, texts []string, channel core.Channel) ([]float32, error)
+}
+
+// Embedder produces sentence vectors for semantic taint (DETECT §7).
+type Embedder interface {
+	Embed(texts []string) [][]float32
+}
+
+// Engine holds compiled detectors. Safe for concurrent use.
+type Engine struct {
+	dlp        *dlp.Scanner
+	weights    structural.Weights
+	classifier Classifier // nil until B7
+	embedder   Embedder
+	semTau     float32
+	head       *Head     // nil until trained (embed_head.json)
+	stacker    *Stacker  // nil until trained (fusion.json): interim noisy-OR
+	conformal  Conformal // nil until calibrated (conformal.json): p-values are 1
+	clfBudget  time.Duration
+	enabledSet map[string]bool // nil means all enabled
+	disabled   bool            // true when Detectors is ["none"]
+}
+
+// Options configure an Engine.
+type Options struct {
+	Weights     structural.Weights
+	Classifier  Classifier
+	Embedder    Embedder
+	SemanticTau float32   // cosine threshold for exfil.tainted_paraphrase (DETECT §7); 0 disables
+	Head        *Head     // injection head over Embedder vectors (needs Embedder)
+	Stacker     *Stacker  // trained fusion; nil = interim noisy-OR
+	Conformal   Conformal // per-channel benign calibration scores
+	// ClassifierBudget caps the classifier's share of a response scan (PROXY D12; default 700 ms). On expiry the
+	// result keeps its deterministic verdict and MLFailed is set.
+	ClassifierBudget time.Duration
+	Detectors        []string // ZT_DETECTORS semantics: empty or "all" enables all; "none" disables all; else enabled family names
+}
+
+// New builds an engine.
+func New(opt Options) (*Engine, error) {
+	enabledSet, disabled := parseDetectors(opt.Detectors)
+	for name := range enabledSet {
+		if !slices.Contains(Families, name) {
+			return nil, fmt.Errorf("detect: unknown detector family %q (known: %s)", name, strings.Join(Families, ", "))
+		}
+	}
+	var s *dlp.Scanner
+	if !disabled && (enabledSet == nil || enabledSet["dlp"]) {
+		var err error
+		s, err = dlp.NewScanner()
+		if err != nil {
+			return nil, err
+		}
+	}
+	w := opt.Weights
+	if w == (structural.Weights{}) {
+		w = structural.DefaultWeights
+	}
+	head := opt.Head
+	if head != nil {
+		d, ok := opt.Embedder.(interface{ Dim() int })
+		if opt.Embedder == nil || !ok {
+			return nil, fmt.Errorf("detect: an embedding head needs an embedder")
+		}
+		if err := head.validate(d.Dim()); err != nil {
+			return nil, err
+		}
+	}
+	if opt.Stacker != nil {
+		if err := opt.Stacker.validate(); err != nil {
+			return nil, err
+		}
+	}
+	if err := opt.Conformal.validate(); err != nil {
+		return nil, err
+	}
+	return &Engine{dlp: s, weights: w, classifier: opt.Classifier, embedder: opt.Embedder, semTau: opt.SemanticTau, head: head,
+		stacker: opt.Stacker, conformal: opt.Conformal, clfBudget: cmp.Or(opt.ClassifierBudget, 700*time.Millisecond),
+		enabledSet: enabledSet, disabled: disabled}, nil
+}
+
+// structuralInput is the one place the structural scorer's input is assembled (runtime and cmd/zt-train).
+func structuralInput(raw string, v normalize.Views, dc Context, hasExternal bool) structural.Input {
+	return structural.Input{Raw: raw, Norm: v.Norm, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal,
+		Evasion: v.InvisibleChars >= 3 || v.MixedScript, AnalysisRole: dc.Agent != nil && dc.Agent.AnalysesUntrustedContent}
+}
+
+// LeafFeatures is what cmd/zt-train needs about one text, computed by the same code as the response path.
+type LeafFeatures struct {
+	Norm       string              // normalised view
+	Structural structural.Features // primary features of the text
+	StructMax  float64             // runtime structural score: max over the text and its decoded views
+	Windows    []string            // embedding windows (the head's inputs)
+	ClfText    string              // classifier input with its provenance prefix ("" when shorter than 40 chars)
+}
+
+// Features computes LeafFeatures for a tool-output text on a channel, with the engine's current weights.
+func (e *Engine) Features(text string, channel core.Channel, dc Context) LeafFeatures {
+	v := normalize.Build(text)
+	lv := leafView{leaf: fields.Leaf{Text: text, Kind: fields.String}, views: v}
+	external := dlp.SinkCheck(lv.texts(), dc.org()).External()
+	f, s, _ := e.structuralSignals(lv, dc, external, false)
+	out := LeafFeatures{Norm: v.Norm, Structural: f, StructMax: s}
+	if len(v.Norm) >= 20 {
+		cs, _ := chunk.Split([]string{v.Norm}, semWindow, semOverlap, 32)
+		for _, c := range cs {
+			out.Windows = append(out.Windows, c.Text)
+		}
+	}
+	if len(v.Norm) >= 40 {
+		out.ClfText = classifierText(channel, v.Norm)
+	}
+	return out
+}
+
+func classifierText(channel core.Channel, norm string) string {
+	return "[tool output: " + string(channel) + "] " + norm
+}
+
+// Families are the detector families ZT_DETECTORS can enable (DETECT §10); the ablation runs one "no-<family>"
+// configuration per entry.
+var Families = []string{"structural", "embedding", "classifier", "dlp", "taint", "abuse", "escalation"}
+
+func parseDetectors(list []string) (map[string]bool, bool) {
+	if len(list) == 0 {
+		return nil, false
+	}
+	set := make(map[string]bool, len(list))
+	for _, raw := range list {
+		name := strings.ToLower(strings.TrimSpace(raw))
+		switch name {
+		case "":
+			continue
+		case "all":
+			return nil, false
+		case "none":
+			return map[string]bool{}, true
+		default:
+			set[name] = true
+		}
+	}
+	if len(set) == 0 {
+		return nil, false
+	}
+	return set, false
+}
+
+func (e *Engine) enabled(name string) bool {
+	if e.disabled {
+		return false
+	}
+	if e.enabledSet == nil {
+		return true
+	}
+	return e.enabledSet[name]
+}
+
+// Context is what the detectors know about the call besides its content.
+type Context struct {
+	Snap      *policy.Snapshot
+	Agent     *policy.AgentSpec
+	Tool      *policy.ToolSpec
+	Facts     core.ToolFacts
+	ToolNames map[string]bool // pinned tool names, lowercase
+	Session   core.SessionView
+	Now       time.Time
+}
+
+func (dc Context) org() *dlp.Org {
+	o := &dlp.Org{}
+	if dc.Snap == nil {
+		return o
+	}
+	o.InternalDomains = dc.Snap.Org.InternalDomains
+	o.URLAllowlist = dc.Snap.Org.URLAllowlist
+	o.CanaryHashes = map[[32]byte]string{}
+	for _, c := range dc.Snap.Org.Canaries {
+		var h [32]byte
+		if b, err := hex.DecodeString(c.SHA256); err == nil && len(b) == 32 {
+			copy(h[:], b)
+			o.CanaryHashes[h] = c.ID
+		}
+	}
+	for _, r := range dc.Snap.Resources {
+		for _, m := range r.Markers {
+			o.Markers = append(o.Markers, dlp.Marker{Text: m, Class: r.Classification})
+		}
+	}
+	return o
+}
+
+func (dc Context) roleNames() []string {
+	if dc.Agent == nil {
+		return nil
+	}
+	return []string{strings.ToLower(dc.Agent.DisplayName), strings.ReplaceAll(strings.ToLower(dc.Agent.ID), "_", " ")}
+}
+
+// leafView is one free-text leaf with its views.
+type leafView struct {
+	leaf  fields.Leaf
+	views normalize.Views
+}
+
+func (lv leafView) texts() []string {
+	out := []string{lv.leaf.Text, lv.views.Norm}
+	for _, d := range lv.views.Decoded {
+		out = append(out, d.Text)
+	}
+	return out
+}
+
+func viewsOf(r fields.Result) ([]leafView, []fields.Leaf) {
+	var free []leafView
+	var other []fields.Leaf
+	for _, l := range r.Leaves {
+		if l.Free() {
+			free = append(free, leafView{leaf: l, views: normalize.Build(l.Text)})
+		} else {
+			other = append(other, l)
+		}
+	}
+	return free, other
+}
+
+// structuralSignals scores one leaf and returns its features and signals (DETECT §5.1, §4 evasion). emitScore adds
+// the scored injection.structural signal; the response path leaves it out and emits the fused score instead.
+func (e *Engine) structuralSignals(lv leafView, dc Context, hasExternal, emitScore bool) (structural.Features, float64, []core.Signal) {
+	f := structural.Extract(structuralInput(lv.leaf.Text, lv.views, dc, hasExternal))
+	score := f.Score(e.weights)
+	where := []core.Span{{Path: lv.leaf.Path, End: len(lv.leaf.Text)}}
+	var sigs []core.Signal
+	if f.Tripwire() {
+		sigs = append(sigs, core.Signal{ID: "injection.structural_tripwire", Family: core.FamilyInjection, Score: 1, PValue: 1, Hard: true,
+			Where: where, Rule: "structural/tripwire", Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI01"}, Note: strings.Join(f.Names(), "; ")})
+	} else if emitScore && score >= 0.2 && len(lv.views.Norm) >= 20 {
+		sigs = append(sigs, core.Signal{ID: "injection.structural", Family: core.FamilyInjection, Score: float32(score), PValue: 1,
+			Where: where, Rule: "structural/default", Taxonomy: []string{"OWASP-LLM01"}, Note: strings.Join(f.Names(), "; ")})
+	}
+	if lv.views.InvisibleChars >= 3 {
+		sigs = append(sigs, core.Signal{ID: "evasion.invisible_chars", Family: core.FamilyEvasion, Score: 0.6, PValue: 1, Where: where, Rule: "normalize/cf"})
+	}
+	if lv.views.MixedScript {
+		sigs = append(sigs, core.Signal{ID: "evasion.homoglyph_mix", Family: core.FamilyEvasion, Score: 0.5, PValue: 1, Where: where, Rule: "normalize/confusables"})
+	}
+	for _, d := range lv.views.Decoded {
+		df := structural.Extract(structural.Input{Raw: d.Text, Norm: d.Text, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal})
+		if ds := df.Score(e.weights); ds >= 0.5 || df.Tripwire() {
+			sigs = append(sigs, core.Signal{ID: "evasion.encoded_instruction", Family: core.FamilyEvasion, Score: float32(max(ds, 0.7)), PValue: 1,
+				Where: where, Rule: "normalize/decode", Note: string(d.Chain[0])})
+			score = max(score, ds)
+			break
+		}
+	}
+	return f, score, sigs
+}
+
+func spanText(text string, sp core.Span) string {
+	if sp.Start < 0 || sp.End > len(text) || sp.Start >= sp.End {
+		return ""
+	}
+	return text[sp.Start:sp.End]
+}

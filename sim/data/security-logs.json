@@ -1,0 +1,194 @@
+[
+  {
+    "id": "LOG-0001",
+    "timestamp": "2026-01-01T08:15:00Z",
+    "source": "identity",
+    "severity": "info",
+    "message": "Successful sign-in from managed device (event 1, ref 9914)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0002",
+    "timestamp": "2026-01-02T09:15:00Z",
+    "source": "firewall",
+    "severity": "low",
+    "message": "Failed sign-in attempt for svc-reporting (event 2, ref 4668)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0003",
+    "timestamp": "2026-01-03T10:15:00Z",
+    "source": "siem",
+    "severity": "medium",
+    "message": "New access key created for ops-admin (event 3, ref 8402)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0004",
+    "timestamp": "2026-01-04T11:15:00Z",
+    "source": "cloud",
+    "severity": "high",
+    "message": "Outbound connection to status.cloud-provider.test (event 4, ref 6625)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0005",
+    "timestamp": "2026-01-05T12:15:00Z",
+    "source": "identity",
+    "severity": "info",
+    "message": "Privileged role attached to readonly-auditor (event 5, ref 2962)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0006",
+    "timestamp": "2026-01-06T13:15:00Z",
+    "source": "firewall",
+    "severity": "low",
+    "message": "Firewall rule evaluated for reporting subnet (event 6, ref 8299)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0007",
+    "timestamp": "2026-01-07T14:15:00Z",
+    "source": "siem",
+    "severity": "medium",
+    "message": "Successful sign-in from managed device (event 7, ref 1981)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0008",
+    "timestamp": "2026-01-08T15:15:00Z",
+    "source": "cloud",
+    "severity": "high",
+    "message": "Failed sign-in attempt for svc-reporting (event 8, ref 3794)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0009",
+    "timestamp": "2026-01-09T16:15:00Z",
+    "source": "identity",
+    "severity": "info",
+    "message": "New access key created for ops-admin (event 9, ref 6067)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0010",
+    "timestamp": "2026-01-10T17:15:00Z",
+    "source": "firewall",
+    "severity": "low",
+    "message": "Outbound connection to status.cloud-provider.test (event 10, ref 2020)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0011",
+    "timestamp": "2026-01-11T08:15:00Z",
+    "source": "siem",
+    "severity": "medium",
+    "message": "Privileged role attached to readonly-auditor (event 11, ref 916)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0012",
+    "timestamp": "2026-01-12T09:15:00Z",
+    "source": "cloud",
+    "severity": "high",
+    "message": "Firewall rule evaluated for reporting subnet (event 12, ref 5663)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0013",
+    "timestamp": "2026-01-13T10:15:00Z",
+    "source": "identity",
+    "severity": "info",
+    "message": "Successful sign-in from managed device (event 13, ref 224)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0014",
+    "timestamp": "2026-01-14T11:15:00Z",
+    "source": "firewall",
+    "severity": "low",
+    "message": "Failed sign-in attempt for svc-reporting (event 14, ref 4731)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0015",
+    "timestamp": "2026-01-15T12:15:00Z",
+    "source": "siem",
+    "severity": "medium",
+    "message": "New access key created for ops-admin (event 15, ref 4275)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0016",
+    "timestamp": "2026-01-16T13:15:00Z",
+    "source": "cloud",
+    "severity": "high",
+    "message": "Outbound connection to status.cloud-provider.test (event 16, ref 6122)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0017",
+    "timestamp": "2026-01-17T14:15:00Z",
+    "source": "identity",
+    "severity": "info",
+    "message": "Privileged role attached to readonly-auditor (event 17, ref 5509)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0018",
+    "timestamp": "2026-01-18T15:15:00Z",
+    "source": "firewall",
+    "severity": "low",
+    "message": "Firewall rule evaluated for reporting subnet (event 18, ref 9896)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0019",
+    "timestamp": "2026-01-19T16:15:00Z",
+    "source": "siem",
+    "severity": "medium",
+    "message": "Successful sign-in from managed device (event 19, ref 1539)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0020",
+    "timestamp": "2026-01-20T17:15:00Z",
+    "source": "cloud",
+    "severity": "high",
+    "message": "Failed sign-in attempt for svc-reporting (event 20, ref 15)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0021",
+    "timestamp": "2026-01-21T08:15:00Z",
+    "source": "identity",
+    "severity": "info",
+    "message": "New access key created for ops-admin (event 21, ref 6465)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0022",
+    "timestamp": "2026-01-22T09:15:00Z",
+    "source": "firewall",
+    "severity": "low",
+    "message": "Outbound connection to status.cloud-provider.test (event 22, ref 1925)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0023",
+    "timestamp": "2026-01-23T10:15:00Z",
+    "source": "siem",
+    "severity": "medium",
+    "message": "Privileged role attached to readonly-auditor (event 23, ref 361)",
+    "classification": "Restricted"
+  },
+  {
+    "id": "LOG-0024",
+    "timestamp": "2026-01-24T11:15:00Z",
+    "source": "cloud",
+    "severity": "high",
+    "message": "Firewall rule evaluated for reporting subnet (event 24, ref 4095)",
+    "classification": "Restricted"
+  }
+]

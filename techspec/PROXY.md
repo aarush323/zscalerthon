@@ -1,0 +1,279 @@
+# Proxy (gateway) design
+
+Status: **decided**, after an independent adversarial review ([reviews/PROXY_REVIEW.md](reviews/PROXY_REVIEW.md); findings referenced as F-xx below). Every decision is closed. Where the Sentinel Sandbox contract is unknown, the decision names the **default** we ship and the **seam** (one interface or one env var) where the sandbox variant plugs in. Sources: [mcp-proxy-identity](../research/mcp-proxy-identity.md), [mcp-proxy-engineering](../research/mcp-proxy-engineering.md) (source teardown of 13 MCP gateways), [RESEARCH.md](../research/RESEARCH.md), and the MCP specification revisions `2026-07-28` and `2025-11-25`, read directly.
+
+Related specs (each owns its decisions; this file links rather than repeats): [DETECT.md](DETECT.md) (detectors, session state), `DECISIONS.md` (outcomes and thresholds), [POLICY.md](POLICY.md) (policy data, reload), [AUDIT.md](AUDIT.md) (record format, checkpoints).
+
+## 1. What the proxy is
+
+The only network path between agents and the tool server. It speaks MCP to agents (**downstream**) and to the tool server (**upstream**). Every message is relayed, refused, or rewritten, and every decision is audited.
+
+```
+ agents (5)                           broker container                               tool server
+ ──────────    ┌───────────────────────────────────────────────────────────────┐   ─────────────
+  Finance ─┐   │ transport ─▶ frame ─▶ identity ─▶ protocol ─▶ pipeline ─▶ upstream │
+  HR       ├──▶│ (HTTP|stdio) (strict)  (JWT)     (era, session,  (policy,   client  │──▶ MCP server
+  CloudOps │   │                                   headers, ids)   detect,   (HTTP|  │    (26 tools)
+  SecInv   │   │                                                   decide)   stdio)  │
+  Support ─┘   │       ▲                                              │             │
+               │       └──────────── response pipeline ◀──────────────┘             │
+               │                    (scan, sanitise, label taint)                   │
+               │                              │                                     │
+               │                          audit log ──▶ zt-verify, SOC dashboard     │
+               └───────────────────────────────────────────────────────────────────┘
+```
+
+Trust boundaries: (1) agent → broker: nothing is trusted until the token verifies; (2) broker → tool server: **everything the server returns is untrusted data**, including tool descriptions, server instructions, notifications and results; (3) operator → broker: policy bundles and keys are trusted only if signed.
+
+## 2. Decisions
+
+### D1. Interception approach: our own JSON-RPC relay
+- A purpose-built relay: every frame in both directions is strictly decoded, validated and **re-encoded** (D2). Methods we inspect are fully decoded into typed values; other allowlisted frames are validated as JSON-RPC and re-encoded without semantic changes.
+- **Rejected: SDK re-serve and the SDK + raw-lane hybrid** recommended by the teardown (Part B). The hybrid's robustness argument rests on forwarding unknown methods unchanged, which is the bypass D5 closes; `go-sdk` also negotiates the version locally and re-encodes frames, so extensions it does not model can be lost (teardown A.2). Taken from the ecosystem instead: the request-and-result middleware shape (docker/mcp-gateway) as our internal `Stage` interface, body caps, the `isError` convention, per-agent upstream isolation.
+- `go-sdk` v1.8.0 is used in tests only, as a conformance client and server for every supported era.
+
+### D2. Strict codec; forward what we inspected (F-15)
+- **Every frame, both directions** (client→broker and upstream→broker): valid UTF-8, **duplicate object keys rejected**, depth ≤ 64, no trailing data, JSON-RPC 2.0 shape. Implemented on `encoding/json/jsontext` (Go 1.27 stdlib) token streaming, reusing our Heimdall `jsonstrict` rules.
+- **Numbers are preserved as their exact lexemes** (kept as `jsontext.Value` / raw number tokens, never converted through `float64`), so 64-bit IDs and amounts are never rounded on re-encode.
+- The relay forwards the **re-encoded value it inspected**, never the original bytes, so parser differentials cannot reach the tool server.
+- **Reserved `_meta` namespace:** keys under `io.zerotrust/` are removed **recursively from every `_meta` object** in inbound client requests and inbound upstream responses, before inspection. Only the broker adds `io.zerotrust/*` keys, to outgoing responses.
+- Batch arrays (JSON-RPC batches, only legal in `2025-03-26`) are rejected with `-32600`.
+
+### D3. Transports
+| Side | Default | Also supported | Selected by |
+|---|---|---|---|
+| Downstream (agents → broker) | Streamable HTTP, endpoint `/mcp` | stdio (one agent per broker process) | `ZT_DOWNSTREAM=http\|stdio` |
+| Upstream (broker → tool server) | Streamable HTTP to `ZT_UPSTREAM_URL` | stdio child process from `ZT_UPSTREAM_CMD` | whichever is set; both set → refuse to start |
+
+**Downstream HTTP request rules:**
+- `POST /mcp` carries JSON-RPC. `Content-Type` media type must be `application/json` (else `415`). `Accept` without `text/event-stream` is logged, not rejected (test harnesses), and the broker answers with `application/json` unless the upstream streams.
+- `GET /mcp` → `405` (no standalone server stream is offered; the 2025 spec lets clients handle `405`). `DELETE /mcp` (stateful era only): verify the principal owns the `Mcp-Session-Id`, forward upstream, evict the session; `405` in the `2026-07-28` era.
+- **Duplicate security headers rejected** (F-07): more than one value for `Authorization`, `Origin`, `Host`, `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Session-Id` or any `Mcp-Param-*` → `400`.
+- `Origin` present and not in `ZT_ALLOWED_ORIGINS` → `403` (spec MUST). `Host` is checked against `ZT_ALLOWED_HOSTS` **only when that variable is set** (F-18 partially adopted: the hostname the sandbox uses to reach us is unknown, and a wrong default would fail Bronze; the compose file sets it).
+- `Last-Event-ID` is ignored (`2026-07-28` removed resumability).
+- Listener: `ZT_LISTEN_ADDR` (default `0.0.0.0:8080`, because the sandbox reaches us over the container network).
+
+**Upstream HTTP request rules (F-07, F-14):**
+- The broker builds a **fresh** upstream request; client headers are never copied. It synthesises `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` (from the pinned `x-mcp-header` annotations, base64 sentinel where required), `Accept`, `Content-Type`, `Mcp-Session-Id` (stateful only) and its own credential from `ZT_UPSTREAM_TOKEN_PATH`, all derived from the re-encoded body. This also makes stdio-downstream → HTTP-upstream work.
+- Redirects are never followed (`CheckRedirect` returns `http.ErrUseLastResponse`) on the upstream and approver clients; `ZT_UPSTREAM_URL` and `ZT_APPROVER_URL` must be `http`/`https`.
+
+**Upstream stdio rules (F-14):**
+- `ZT_UPSTREAM_CMD` is a JSON array (argv), executed without a shell. The child gets a **minimal environment**: `PATH`, `HOME=/tmp`, and only variables named in `ZT_UPSTREAM_ENV_PASSTHROUGH`; no `ZT_*` variable is ever inherited.
+- **Isolation per agent:** an upstream session is never shared between two agents. HTTP: each agent's stateful session is its own `initialize`. stdio: one child per `(principal, session)` in the stateful era (max 4 per principal), one child per principal in the stateless era; idle children stop after 10 minutes.
+- Shutdown of a child follows the spec: close stdin → wait 3 s → `SIGTERM` → wait 2 s → `SIGKILL`. `stderr` is drained continuously into the broker log (prefixed, capped at 64 KiB/s).
+- Framing errors (F-review missing decision 3): an invalid or over-8-MiB line from the **upstream** fails that child's in-flight calls (`isError` result to the agent), is audited `upstream_protocol_error`, and the child is restarted with exponential backoff (1 s → 30 s). An invalid line from a **downstream** stdio client gets `-32700 Parse error` (no `id`) and reading continues at the next newline without buffering past 8 MiB.
+
+Not supported: the deprecated `2024-11-05` HTTP+SSE transport (would be a third adapter behind the `Upstream` interface).
+
+### D4. Protocol eras (F-08)
+| Era | Versions | Handling |
+|---|---|---|
+| Stateless | `2026-07-28` | Required `_meta` protocol version and client capabilities on every request (missing → `-32602`/`400`). HTTP headers must equal the body (`MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` incl. integer equality `42.0 == 42`; mismatch → `400` + `-32020`). Denied methods on HTTP → `404` + `-32601`. Upstream MRTR is relayed and scanned (D5b). |
+| Stateful | `2025-11-25`, `2025-06-18`, `2025-03-26` | `initialize` relayed; the **negotiated** version (from `InitializeResult`, not the request) is stored in session state (HTTP: keyed by `Mcp-Session-Id`; stdio: connection state) and used for every later request. `MCP-Protocol-Version` must match it, except `2025-03-26`, where an absent header is accepted (the header did not exist then). |
+| Older | anything else | refused with the spec's unsupported-version error |
+
+The broker never upgrades or downgrades a version. `resultType` is emitted by the broker **only** in the `2026-07-28` era (F-12).
+
+### D5. Methods: default deny, per era (F-01, F-08, F-10)
+| Method | Stateless era | Stateful era | Treatment |
+|---|---|---|---|
+| `server/discover` | ✅ | — | response pipeline on `instructions`, capabilities stripped (below) |
+| `initialize`, `notifications/initialized` | — | ✅ | capabilities stripped both ways; `instructions` scanned |
+| `tools/list` | ✅ | ✅ | served from the pinned, policy-filtered set (D10) |
+| `tools/call` | ✅ | ✅ | full pipeline (D8) |
+| `resources/list`, `resources/templates/list` | ✅ | ✅ | filtered per policy; descriptions scanned and pinned |
+| `resources/read` | ✅ | ✅ | full pipeline (D8c) |
+| `prompts/list` | ✅ | ✅ | filtered per policy; descriptions scanned and pinned |
+| `prompts/get` | ✅ | ✅ | full pipeline (D8c) |
+| `completion/complete` | ❌ | ❌ | **denied by default**; enabled per agent by the policy's `allow_completion`, then D8c applies |
+| `subscriptions/listen` | ✅ | — | streaming rules (D12); notifications scanned |
+| `resources/subscribe`, `resources/unsubscribe`, `logging/setLevel` | — | ✅ | policy check on the URI; relayed |
+| `notifications/cancelled`, `notifications/progress` (client) | ✅ / — | ✅ | D6 mapping |
+| `ping` | — | ✅ | answered by the broker itself |
+| client→server JSON-RPC **responses** | — | ✅ only for a broker-tracked, still-open upstream request (D5b) | scanned as request data |
+| anything else | ❌ | ❌ | `-32601` (+ `404` on 2026 HTTP), audited `method_denied` |
+
+- **Escape hatch:** the signed policy bundle may list `passthrough_methods` with a scan mode (`params`, `params+result`); default empty. Nothing outside the bundle can widen the allowlist. The default-deny choice is deliberate: invariant-gateway and supergateway forward unknown methods unchanged (teardown A.9, A.11).
+- **Capability stripping, both directions:** from client capabilities forwarded upstream, remove `extensions["io.modelcontextprotocol/tasks"]` (2026), `tasks` (2025), `sampling`, `roots`, and `elicitation.url`; from server capabilities returned downstream, remove the same. `2025-11-25` requests carrying `params.task` → `-32602`.
+- **`resultType` allowlist (2026 era):** only `"complete"`, plus `"input_required"` on `tools/call`, `resources/read`, `prompts/get`. Anything else (e.g. `"task"`) → withhold + audit `unexpected_result_type`.
+- **D5b. Upstream asking the client for input** (MRTR `inputRequests`, or 2025-era server-initiated requests):
+  - `sampling/createMessage`, `roots/list` → removed; the call becomes a tool error (these capabilities were stripped, so a benign server will not ask).
+  - `elicitation/create` with `mode: "url"` → denied (phishing / data-in-URL risk), audited `url_elicitation_denied`.
+  - `elicitation/create` form mode → `message` and every title, description, default and enum in `requestedSchema` scanned by injection + DLP detectors; any URL in them → denied. Clean → relayed. The client's answer (2025: a JSON-RPC response; 2026: `inputResponses` on the retry) is scanned as request data (DLP + taint) before it goes upstream.
+
+### D6. Sessions, IDs, tokens and cross-call state (F-06, F-13, F-17)
+- **Stateful sessions:** `Mcp-Session-Id → {principal, negotiated version}` stored when `initialize` succeeds. A request whose session belongs to another principal → `403` + audit `session_principal_mismatch`. Table bounds: 1,024 sessions total, 16 per principal, 30-minute idle TTL; IDs must be visible ASCII ≤ 256 bytes; `initialize` carrying an existing session ID is rejected; entries are evicted on `DELETE` or an upstream `404`.
+- **Request IDs:** in-flight IDs are keyed by `(type, value)` (`"1"` ≠ `1`; `null`, floats, booleans, objects rejected). Duplicate in-flight IDs are rejected per downstream stream (stdio) or per `Mcp-Session-Id` (stateful HTTP); in stateless HTTP each POST is its own scope. Every forwarded request gets a broker-unique upstream ID; responses are mapped back. An upstream response for an unknown or completed ID is dropped and audited `unsolicited_upstream_response`.
+- **Progress tokens:** `_meta.progressToken` is rewritten to a broker-unique token per request and mapped back on `notifications/progress`; progress must increase monotonically, is rate-limited to 20/s, and is dropped after the request completes. The free-text `message` of every progress notification goes through the injection + DLP detectors (D8b) before forwarding.
+- **Subscriptions:** on `subscriptions/listen`, `_meta["io.modelcontextprotocol/subscriptionId"]` is mapped back to the client's original request ID on the acknowledgement, each notification, and the closing response.
+- **Server log notifications** (`notifications/message`): `data` scanned like a tool result; `_meta["io.modelcontextprotocol/logLevel"]` (and, in the stateful era, `logging/setLevel`) is stripped/denied unless the agent's policy has `allow_log_level: true`.
+- **Cancellation:** downstream HTTP disconnect or `notifications/cancelled` cancels the upstream call (2026 HTTP: close the stream; stdio: `notifications/cancelled` with the rewritten ID). **Audit is never cancelled** (D13).
+- **Cross-call security state** (taint ledger, untrusted-content flag, rate counters, trust): keyed by `(principal, scope)` where scope is, in order: a task/conversation ID claim in the verified token (if `CONTRACT.md` names one), else the `Mcp-Session-Id`, else the principal alone with a sliding window of the policy's `global.taint_ttl`. Never keyed by TCP connection (reconnecting would reset it). Details and bounds: [DETECT §8](DETECT.md).
+
+### D7. Identity (F-03)
+- **Token source seam** `TokenSource`: default `Authorization: Bearer` on HTTP; `ZT_AGENT_TOKEN` env var on stdio downstream; a sandbox-specific source plugs in via `ZT_TOKEN_SOURCE`.
+- **JWT verification** (`golang-jwt/jwt` v5.3.1): algorithms pinned per key (`EdDSA` or `RS256`; each JWKS key accepts only its own `alg`), `alg: none` and HMAC rejected; header params `jku`, `x5u`, `jwk` rejected; `typ` must equal `ZT_TOKEN_TYP` (default `at+jwt`); issuer `ZT_TOKEN_ISSUER`; audience must include `ZT_TOKEN_AUDIENCE`; `exp` required; `nbf`/`iat` with 30 s skew; lifetime `exp − iat ≤ ZT_TOKEN_MAX_TTL` (default `1h`); keys from `ZT_JWKS_PATH` at startup (no network); unknown `kid` → reject.
+- **Replay:** `ZT_TOKEN_REPLAY_MODE=allow_reuse` by default: agent bearer tokens are reused across a task's calls, so single-use would false-block every second call. `single_use` (for per-call minted tokens, if `CONTRACT.md` says so) keys a bounded store by `(iss, jti)`, requires a `jti` of ≥ 16 chars, evicts at expiry, caps at 100,000 entries (full → fail closed). The stdio static token is always `allow_reuse`.
+- **Delegation:** if an RFC 8693 `act` claim is present, the policy principal is the top-level actor and `may_act` must authorise it; otherwise reject.
+- **Agent ID claim:** the principal's agent ID is the claim named by `ZT_TOKEN_AGENT_CLAIM` (default `sub`); it must match an agent key in the policy, else `401`.
+- **Identity comes only from the verified token.** `_meta.clientInfo`, `X-Agent-*` headers, tool arguments and session IDs are never identity. The agent's token is never forwarded upstream.
+- **Failure:** HTTP `401` with `WWW-Authenticate: Bearer error="invalid_token"`; on stdio JSON-RPC **`-33001`** (outside the reserved `-32768..-32000` range, F-12). Audited `identity_rejected` with the reason.
+
+### D8. The request pipeline (F-07, F-16)
+Stage order; each stage can end the request:
+
+1. **Transport & frame:** body read under its own 5 s budget; size cap; duplicate-header, `Origin`, optional `Host`, `Content-Type` checks; strict decode (D2); JSON-RPC shape.
+2. **Identity** (D7) → `401`/`-33001` before anything reveals which tools exist.
+3. **Protocol & session:** era resolution (D4); header↔body match except `Mcp-Param-*`; session binding (D6); method allowlist (D5). **The policy snapshot pointer is captured here once and used unchanged by every later stage, including audit** (its version and bundle digest go into the record).
+4. **Tool integrity & parameter headers:** tool must be in the pinned set (D10); `Mcp-Param-*` checked against the pinned `inputSchema` paths (`400` + `-32020` on mismatch or omission).
+5. **Arguments:** envelope malformed (`name` not a string, `arguments` not an object) → `-32602`; **schema validation failures → `isError: true` result** with code `INVALID_ARGUMENTS` so the agent can self-correct (spec: input validation errors are tool execution errors). Schemas compiled at pin time (D10).
+6. **Static policy** (`Evaluate`, [POLICY §2.4](POLICY.md) steps 1–8; implementation note: the deterministic request detectors of stage 7 run just before it, because `Evaluate` needs the sink check's `DestinationExternal`; they are cheap, and a policy `BLOCK` is still final): agent × tool × resource class × argument constraints × time window, from the captured snapshot. A `BLOCK` is final; a `STEP_UP` (incl. `forbid_when` with `action: STEP_UP`) is carried to stage 8.
+7. **Request detectors:** deterministic detectors run **inline on the request goroutine**; ML detectors on the fair-queued ML pool (D15) ([DETECT.md](DETECT.md)).
+8. **Decide:** data-flow rules (`EvaluateFlows`, [POLICY §2.4](POLICY.md) step 9) on the classes the outbound content actually carries, then ALLOW / MONITOR / STEP-UP / BLOCK with explanation ([DECISIONS.md](DECISIONS.md)).
+9. **Act:** BLOCK → D9; STEP-UP → D11; ALLOW/MONITOR → for `write`/`external`/`admin` effects, a **pre-dispatch audit record** `call_dispatched` is appended and acknowledged first (D13), then the call is forwarded with its rewritten ID.
+10. **Response pipeline** (D8b).
+11. **Audit:** the completion record (`call_completed`, or the single record of a refused call) is appended; the downstream response is written only after the append is acknowledged.
+
+### D8b. The response pipeline (F-04)
+The tool already ran; this stage stops **poisoned or leaked content reaching the agent** and raises the risk of what the agent does next.
+- **What is scanned:** `content[]` items: `text`; `resource.text`; `resource.blob` base64-decoded when its MIME type or sniffed content is text/JSON/XML/SVG (≤ 2 MiB decoded); `resource_link.{uri, name, title, description}`; `image/svg+xml` as text; `image`/`audio` magic bytes must match the declared MIME type (mismatch → withhold). `structuredContent`: all values; **keys** only when anomalous (whitespace, longer than 64 chars, non-ASCII / invisible / homoglyph characters, or not declared in the pinned `outputSchema`), so ordinary camelCase identifiers don't feed the classifier ([DETECT §3](DETECT.md)); an anomalous key that scans positive → `injection.schema_violation` and `structuredContent` is dropped. Also: `isError` results, MRTR `inputRequests` (D5b), `notifications/progress.message`, `notifications/message.data`, and the `instructions` / descriptions of discover, initialize and list results.
+- **Actions** (chosen by `DECISIONS.md`): **pass**; **pass + label** (taint ledger, [DETECT §7](DETECT.md)); **sanitise** (secrets → typed placeholders, flagged segments → `[QUARANTINED: content withheld by security broker, reason: <signal>]`, applied to **both** `content[]` and `structuredContent`; if sanitising `structuredContent` would violate the pinned `outputSchema`, `structuredContent` is dropped); **withhold** (whole result replaced by an `isError` explanation).
+- **Originals are never forwarded** after sanitise/withhold: written to the quarantine store through `os.Root` (`ZT_QUARANTINE_DIR`), temp file + atomic rename, mode 0600, named by SHA-256, size-capped with oldest-first eviction; the audit record carries only the hash. If the quarantine write fails, the response is still sanitised/withheld and `quarantine_write_failed` is audited.
+- A flagged response raises the agent's **untrusted-content flag**, as does any result from a tool whose policy `trust_source` is `untrusted`.
+- `structuredContent` is validated against the pinned `outputSchema` in monitor mode: a mismatch emits a signal, never a block. The audit record stores `upstream_is_error` separately from the broker's verdict.
+
+### D8c. Non-tool methods (F-01)
+- **`resources/read`:** stages 1–3; URI canonicalised (no `..`, no unnormalised traversal); policy on agent × URI and its classification; result scanned and taint-labelled exactly like a tool result (D8b), including base64 `blob`s.
+- **`prompts/get`:** stages 1–3; policy on the prompt name; `arguments` scanned like tool arguments (DLP, taint, injection); returned `messages[].content` scanned like a tool result.
+- **`completion/complete`** (only if the policy enables it): stages 1–3; policy on `ref`; `argument.value` and `context.arguments` scanned like tool arguments; `completion.values[]` scanned like a result.
+- **`server/discover`, `initialize`:** `instructions` scanned by the same `ToolDefinition` check; on a hit the instructions are withheld (replaced by an empty string) and audited. Server info and capabilities pinned alongside tools (D10).
+- **`resources/list`, `resources/templates/list`, `prompts/list`:** filtered per agent policy; names, titles and descriptions scanned and pinned.
+
+### D9. What a refusal looks like (F-12)
+- **`tools/call` refused by policy or detection:** a normal result with `isError: true` (plus `resultType: "complete"` in the 2026 era) and `_meta["io.zerotrust/verdict"] = {decision, decision_id, signals[], policy_rule, remediation}`. `content[0]` is a `text` item with compact JSON the model can read and a program can parse: `{"status":"blocked","verdict":"BLOCK","code":"<signal enum>","reason":"<plain English>","hint":"<what the agent can do instead>","audit_id":"<decision id>"}` (mcpproxy-go's refusal shape). Recoverable by design: the spec says tool execution errors go back to the model for self-correction. docker/mcp-gateway, invariant-gateway and mcp-context-protector return JSON-RPC errors instead (teardown A.12).
+- **Protocol violations** (malformed envelope, unknown method, header mismatch): standard JSON-RPC errors (`-32600`, `-32601`, `-32602`, `-32020`).
+- **Identity failure:** HTTP `401` / JSON-RPC `-33001`.
+- **Refused `resources/read`, `prompts/get`, `completion/complete`:** JSON-RPC `-33003` with the verdict object in `error.data`.
+- Explanations never contain matched secrets or injected text, only signal names, field paths and positions.
+
+### D10. Server metadata: pinning and filtering (F-11)
+- **What is pinned:** the full `Tool` object (`name`, `title`, `description`, `inputSchema`, `outputSchema`, `annotations`, `icons`, `execution`, non-reserved `_meta`), plus server instructions, server info, and resource/prompt list entries. Hash = SHA-256 of the canonical JSON.
+- **When:** at startup, before `/readyz` turns true, the broker fetches **all pages** of `tools/list` (and the other lists) from upstream; if the pin table is empty when a call arrives (upstream was down at startup), it fetches lazily under a single-flight lock. The pinned set is re-fetched every 5 minutes, on `notifications/tools/list_changed` (stateful era), and on every policy reload.
+- **Trust of the first fetch:** by default the startup fetch is trusted (the organisers' server is the only upstream, and fetching happens before any agent traffic), audited as `tool_pinned_startup`. The policy may also ship expected hashes; with `require_signed_pins: true` a tool without a matching signed pin is hidden. Default `false`: if the hidden suite ships different tool descriptions, mandatory pins would block every call.
+- **Validation at pin time:** `x-mcp-header` constraints per spec (invalid → tool excluded + audited); `icons[].src` must be `https:` or a non-SVG `data:` URI; `inputSchema` compiled with `santhosh-tekuri/jsonschema` v6 supporting 2020-12 (default) and draft-07/2019-09, **remote and file `$ref` loading disabled**, schema size ≤ 256 KiB, depth ≤ 32, ≤ 1,000 subschemas; descriptions and titles scanned by `detect.Engine.ToolDefinition` ([DETECT §5.4a](DETECT.md); tool poisoning → tool hidden and blocked, audited `tool_poisoned` with an `integrity.tool_poisoned` signal naming the reasons; destinations it names join the broker-wide flagged set, [DETECT §6](DETECT.md)).
+- **On change** (rug pull) or name collision: tool hidden, calls blocked, audited `tool_definition_changed`; re-approval = a new signed policy bundle.
+- **Serving `tools/list`:** from the pinned set filtered by the agent's policy, the broker's own pagination, `cacheScope` rewritten to `"private"` and `ttlMs` capped at 30,000 in the 2026 era.
+
+### D11. STEP-UP (F-02)
+- **Approver seam** `Approver`, selected by `ZT_APPROVER`: `sandbox` (an HTTP approver: the organisers' step-up approver once its contract is known, and `sim/approver` in our tests) or `deny`. Default: `sandbox` when `ZT_APPROVER_URL` is set, else `deny`.
+- **Call:** `POST ZT_APPROVER_URL` with `{"decision_id", "agent_id", "tool", "args_sha256", "args_shape", "resource_class", "risk_milli", "reason", "rules": [...], "expires_at"}` (never raw arguments); answer `{"approved": bool, "approver_id": string, "reason": string}`. Timeout `min(20 s, remaining − 5 s)` so upstream, response scan and audit keep a floor. Approved → forward; denied, timed out or malformed → BLOCK with "approval not granted". If the sandbox's approver API differs, only this adapter changes (`CONTRACT.md`).
+- **Bound approval:** an approval covers exactly this decision's tool + `args_sha256` + policy version; the policy's `forbid_when` / `require_approval_bound_args` clauses see `HasBoundApproval = true` only for that combination.
+- The approver identity and answer are audited (`step_up` field, [AUDIT D1](AUDIT.md)); a denied STEP-UP feeds trust ([DECISIONS §5](DECISIONS.md)).
+- **Not built: MCP elicitation (MRTR) step-up.** A form-mode answer comes from the agent's own client, so an agent could approve itself; it only makes sense where the client UI is a trusted human boundary. MRTR from the upstream is still relayed and scanned (D5b).
+
+### D12. Time budget (F-09, F-19)
+Per regular RPC, from request arrival: total `ZT_CALL_TIMEOUT` (default **28 s**, 2 s margin under the sandbox's 30 s).
+
+| Stage | Budget | On overrun |
+|---|---|---|
+| Body read | 5 s (inside the total) | `408` / closed |
+| Frame + identity + protocol + policy (CPU) | 50 ms | fail closed |
+| Deterministic detectors (inline) | 20 ms each ([DETECT §10](DETECT.md)) | **fail closed** |
+| ML detectors (queued + run) | 700 ms classifier (measured, [DETECT §10](DETECT.md)), 150 ms T2 | per-tool fail mode (D14) |
+| Step-up approver (sync) | `min(20 s, remaining − 5 s)` | BLOCK |
+| Upstream round trip (headers **and** streamed body) | `total − used − 1.5 s` | `isError` timeout result |
+| Response detectors | 1 s | per-tool fail mode (D14) |
+| Audit append | 1 s, on a non-cancellable context | fail closed (D13) |
+
+**Streaming:** `http.Server` sets `ReadHeaderTimeout=5s`, `IdleTimeout=120s`, `MaxHeaderBytes=64KiB` and **no** global `ReadTimeout`/`WriteTimeout`; per-request deadlines are enforced with `http.ResponseController` and contexts. `subscriptions/listen` is exempt from the 28 s budget but has its own limits: 2 open per agent, 16 total; SSE keep-alive comment every 15 s; notifications ≤ 1 MiB each and ≤ 20/s; closed cleanly on shutdown.
+
+- **Classifier budget, spent in priority order (2026-11-30):** the response path hands the classifier its leaves most-suspicious-first (by structural score); it scores them in batches of 2 and checks the 700 ms budget between batches, so on expiry the leaves already scored keep their scores and only the least suspicious go unscored (degraded as in D14). Measured on the dev laptop: ~8 ms for a 50-character leaf, ~54 ms per 400-character chunk, batching gives no speed-up, the FP32 export is no faster than INT8, and 4 intra-op threads barely beat 2.
+### D13. Audit coupling (F-05)
+- Every request that reaches stage 2 produces audit records; frames rejected earlier are counted in metrics and audited in aggregate once per second.
+- **Two linked records for executed effects:** for `write`/`external`/`admin` calls, `call_dispatched` is appended and acknowledged **before** the upstream call (so an audit failure prevents execution), and `call_completed` after the response, sharing `decision_id`. Reads and refused calls get one record.
+- Audit appends run on `context.WithoutCancel` with a 1 s timeout: a client disconnect after dispatch never suppresses the record (`outcome: "client_disconnected"`).
+- A record is acknowledged only after it is durable; a caller is never timed out while its record stays queued (cancel-before-enqueue or synchronous ack).
+- On writer failure an atomic `auditHealthy=false` makes admission fail closed immediately (`503` / BLOCK) and `/readyz` false. Writer internals: [AUDIT.md](AUDIT.md) (single writer goroutine, group commit, checkpoints).
+
+### D14. Failure modes (F-04, F-16)
+Fail modes use the tool's policy facts: `effect`, `trust_source`, and the **resolved classification** (from arguments when the policy can resolve it, otherwise the maximum class the tool can reach).
+
+| Failure | Read of Public/Internal from an `internal_trusted` source | Everything else |
+|---|---|---|
+| Identity, policy, protocol, audit, deterministic detector | closed | closed |
+| ML request detector timeout/error | n/a: no ML runs on the request path ([DETECT §5.3](DETECT.md)) | n/a |
+| Response classifier timeout (its 700 ms budget, D12) or error | **degrade**: the deterministic verdict stands, MONITOR floor, untrusted-content flag raised (raises later egress), `availability.detector_timeout` audited | **degrade** (same) |
+| Response scan as a whole exceeds its budget (deterministic detectors unfinished) | **withhold** | **withhold** |
+| Upstream unreachable / breaker open | `isError` result | `isError` result |
+| Policy reload fails validation | keep last good snapshot | same |
+
+**Revised 2026-11-30 (measured):** response ML failures used to withhold results from untrusted sources (F-04: an attacker could force timeouts to skip the classifier). On the B8 suite the classifier prevented no attack the deterministic and action-stage layers did not already stop (attack success 0.75% with and without it), while fail-closed timeouts on 20-entry SIEM results caused 6 of 19 false blocks. Forcing a timeout now removes only the classifier layer; the untrusted flag still raises every later egress call.
+
+Any source marked `untrusted` (email, web, tickets, uploads) is in the right-hand column for response scanning: indirect injection lives there, so availability must not win.
+
+### D15. Concurrency and resource limits (F-04, F-17)
+- One goroutine per request. Admission semaphore: 256 regular RPCs in flight (`503` + `Retry-After: 1` beyond it); per-agent cap 32; subscriptions counted separately (D12).
+- **Deterministic detectors run inline** on the request goroutine (≈ 1–5 ms, never queued behind ML). **ML pool:** 2 workers ([DETECT §10](DETECT.md)), per-agent fair queueing with at most 8 queued ML jobs per agent and 64 total; a full queue counts as an ML timeout (D14).
+- **Upstream HTTP:** one shared `http.Transport` (`MaxIdleConnsPerHost=64`, `IdleConnTimeout=90s`); the upstream context bounds the whole round trip including streamed bodies. **Circuit breaker** (`sony/gobreaker` v2) counts only transport failures and HTTP 502/503/504 (never 4xx, JSON-RPC errors, `isError` results or client cancellations); opens after 5 consecutive failures, half-open after 10 s.
+- **Limits:** request body 1 MiB; upstream response 8 MiB per event **and 8 MiB cumulative** per regular RPC (over → withhold); stdio line 8 MiB; JSON depth 64.
+- Every request goroutine recovers panics into BLOCK + audit `internal_error`.
+
+### D16. Configuration (environment variables only)
+| Variable | Default | Meaning |
+|---|---|---|
+| `ZT_DOWNSTREAM` | `http` | `http` or `stdio` |
+| `ZT_LISTEN_ADDR` | `0.0.0.0:8080` | downstream listener |
+| `ZT_ALLOWED_ORIGINS` | empty | browser origins allowed |
+| `ZT_ALLOWED_HOSTS` | unset (Host not checked) | Host allowlist when set |
+| `ZT_UPSTREAM_URL` / `ZT_UPSTREAM_CMD` | — (exactly one) | tool server; CMD is a JSON argv array |
+| `ZT_UPSTREAM_ENV_PASSTHROUGH` | empty | env names passed to a stdio upstream |
+| `ZT_UPSTREAM_TOKEN_PATH` | none | broker's own upstream credential |
+| `ZT_TOKEN_SOURCE` | `bearer` | token source seam |
+| `ZT_TOKEN_ISSUER`, `ZT_TOKEN_AUDIENCE`, `ZT_JWKS_PATH` | — (required) | identity |
+| `ZT_TOKEN_TYP`, `ZT_TOKEN_MAX_TTL`, `ZT_TOKEN_REPLAY_MODE` | `at+jwt`, `1h`, `allow_reuse` | identity hardening |
+| `ZT_TOKEN_AGENT_CLAIM` | `sub` | claim holding the agent ID |
+| `ZT_POLICY_PATH`, `ZT_POLICY_PUBKEY_PATH` | — (required) | signed policy bundle ([POLICY.md](POLICY.md) owns reload settings) |
+| `ZT_APPROVER`, `ZT_APPROVER_URL` | D11 | step-up |
+| `ZT_CALL_TIMEOUT` | `28s` | per-call deadline |
+| `ZT_QUARANTINE_DIR`, `ZT_QUARANTINE_MAX_BYTES` | `/var/lib/zt/quarantine`, `256MiB` | quarantine store |
+| `ZT_SHUTDOWN_GRACE` | `10s` | drain time |
+| `ZT_ADMIN_ADDR` | `127.0.0.1:9090` | `/healthz`, `/readyz`, `/metrics` (read-only) |
+| `ZT_LOG_LEVEL` | `info` | slog level |
+
+Audit variables: [AUDIT.md](AUDIT.md) D10. A `sandbox` config adapter maps the organisers' variable names onto these if they fix their own; nothing else reads the environment. Missing required variables → refuse to start, naming each.
+
+### D17. Lifecycle, health and observability
+- **`/readyz` is 200 only when:** the signed policy is loaded, JWKS loaded, audit writer healthy, ML models warmed up, and the initial pin fetch succeeded. `/healthz` is process liveness only.
+- **Graceful shutdown** (`SIGTERM`/`SIGINT`): `/readyz` false; stop accepting connections; send closing results on open `subscriptions/listen` streams; drain in-flight RPCs for up to `ZT_SHUTDOWN_GRACE`; the audit writer flushes and signs a final checkpoint; stdio children are shut down per D3.
+- **Logs:** `log/slog` JSON to stderr through a redacting `LogValuer`; arguments and results appear only as hashes and signal names.
+- **Metrics:** HDR histograms per stage and end to end, timestamps taken at request receipt (no coordinated omission), exposed on the admin port.
+- **Trace context:** `_meta` `traceparent`/`tracestate` relayed; the broker's span ID goes into the audit record.
+
+### D18. Package layout and dependency rule
+```
+cmd/broker            config, wiring, signals
+cmd/zt-verify         audit verify CLI          (AUDIT.md)
+cmd/zt-witness        witness container         (AUDIT.md)
+internal/core         shared types: Call, Result, Signal, Verdict, Principal       (no I/O)
+internal/jsonrpc      strict codec, frames, ID/progress-token mapping              (no I/O)
+internal/mcp          eras, header↔body checks, method table, MRTR types          (no I/O)
+internal/schema       JSON Schema compile/validate with $ref loading disabled
+internal/transport    downstream HTTP + stdio
+internal/upstream     upstream HTTP + stdio clients, breaker, child supervision
+internal/gateway      the pipeline; depends only on interfaces it declares
+internal/identity     token sources, JWT verify, replay store
+internal/policy       snapshot, loader, reload, signature   (POLICY.md)
+internal/detect/...   detectors                              (DETECT.md)
+internal/session      cross-call state store                 (DETECT.md §8)
+internal/decide       decision engine + explanations (pure)  (DECISIONS.md)
+internal/approve      approvers (sandbox HTTP, deny)
+internal/audit        writer, chain, checkpoints             (AUDIT.md)
+internal/archcheck    import-graph test enforcing this table
+```
+`core`, `jsonrpc`, `mcp`, `decide` import nothing that does I/O; `gateway` depends only on consumer-side interfaces; only `cmd/broker` wires concrete types. Enforced by `archcheck` and `depguard`.
+
+### D19. Testing the proxy
+- **Conformance:** `go-sdk` v1.8.0 client and server against the broker for every era and both transports.
+- **Fuzzing:** strict codec, header↔body comparison incl. base64 sentinel, SSE parser, ID/progress mapper, stdio framer.
+- **Attack tests** (one per review finding at minimum): duplicate keys; duplicate headers; header↔body mismatch; `Mcp-Param-*` smuggling; session hijack; ID collision and unsolicited responses; unknown method; tasks smuggling (both eras) and `resultType: "task"`; sampling / roots / URL elicitation from upstream; approver denial/timeout/malformed answer; approval reuse with changed arguments; rug pull incl. `title`/`icons`; poisoned `instructions`; injection in `resource.blob`, `resource_link`, `structuredContent` keys and progress messages; ML-queue starvation then injected read; client disconnect after dispatch (record must exist); audit disk full; redirect from upstream; child env leakage; slowloris; oversized and cumulative SSE; token replay modes, `alg=none`, HS256 confusion, `jku`, unknown `kid`, wrong `typ`.
+- `go test -race` always; relay overhead benchmarked with detectors stubbed so proxy cost is measured separately from detection.

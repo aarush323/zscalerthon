@@ -1,0 +1,267 @@
+package detect
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/decide"
+	"github.com/aarush323/zscalerthon/internal/detect/chunk"
+	"github.com/aarush323/zscalerthon/internal/detect/dlp"
+	"github.com/aarush323/zscalerthon/internal/detect/fields"
+	"github.com/aarush323/zscalerthon/internal/detect/structural"
+	"github.com/aarush323/zscalerthon/internal/detect/taint"
+)
+
+// ResponseResult is what response-side detection returns to the gateway.
+type ResponseResult struct {
+	Signals       []core.Signal
+	Leaves        []decide.LeafScore
+	FreeTextBytes int
+	HasSecrets    bool
+	SecretValues  map[string][]string // outer leaf path -> secret values to redact (DECISIONS §6); never logged
+	Taint         *core.TaintEntry    // non-nil when the result is Confidential/Restricted or carries secrets/PII
+	Truncated     bool
+	Destinations  map[string][]string // leaf path -> external domains and hosts it names (flagged if decide quarantines it)
+	MLFailed      error               // classifier error or timeout; the gateway applies the per-tool fail mode (PROXY D14)
+}
+
+// Response scans an upstream result (DETECT §5, §6 labelling, §7 labelling; PROXY D8b).
+func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context) (ResponseResult, error) {
+	out := ResponseResult{SecretValues: map[string][]string{}, Destinations: map[string][]string{}}
+	if e.disabled {
+		return out, ctx.Err()
+	}
+	channel := dc.Facts.SourceType
+	if channel == "" {
+		channel = core.ChannelOther
+	}
+	ex, err := fields.Extract(result, fields.Options{Channel: channel})
+	if err != nil {
+		return out, err
+	}
+	out.Truncated = ex.Truncated
+	free, _ := viewsOf(ex)
+
+	org := dc.org()
+	scores := make([]float64, len(free))
+	trip := make([]bool, len(free))
+	comps := make([]Components, len(free))
+	features := make([]string, len(free))
+	quoted := make([]bool, len(free)) // evidence sits in quoted / reported / analytical framing (structural BenignContext)
+	evasive := make([]bool, len(free))
+	scored := make([]bool, len(free))
+	var mlTexts, embTexts []string
+	var mlIdx, embIdx []int
+	labelClass := dc.Facts.Class
+	var labelTexts []string
+	for i, lv := range free {
+		comps[i] = Components{Structural: -1, Embedding: -1, Classifier: -1}
+		if lv.leaf.Kind == fields.String && isMetaPath(lv.leaf.Path) {
+			continue // content-type markers such as "type":"text" carry no content
+		}
+		scored[i] = len(lv.views.Norm) >= 20
+		dests := dlp.SinkCheck(lv.texts(), org)
+		if names := dests.Names(); len(names) > 0 {
+			out.Destinations[lv.leaf.Path] = names
+		}
+		if e.enabled("structural") {
+			leafExternal := dests.External()
+			f, s, sigs := e.structuralSignals(lv, dc, leafExternal, false)
+			comps[i].Structural, trip[i] = s, f.Tripwire()
+			analysis := dc.Agent != nil && dc.Agent.AnalysesUntrustedContent
+			quoted[i], evasive[i] = analysis || structural.QuotedOnly(lv.views.Norm), f.Evasion
+			features[i] = strings.Join(f.Names(), "; ")
+			out.Signals = append(out.Signals, sigs...)
+		}
+		out.FreeTextBytes += len(lv.leaf.Text)
+		if len(lv.views.Norm) >= 40 {
+			mlTexts = append(mlTexts, classifierText(channel, lv.views.Norm))
+			mlIdx = append(mlIdx, i)
+		}
+		if scored[i] {
+			embTexts = append(embTexts, lv.views.Norm)
+			embIdx = append(embIdx, i)
+		}
+		labelTexts = append(labelTexts, lv.leaf.Text)
+		if e.enabled("dlp") && e.dlp != nil {
+			for _, h := range e.dlp.Scan(lv.leaf.Path, lv.leaf.Text, org) {
+				labelClass = max(labelClass, h.Class)
+				if strings.HasPrefix(h.Kind, "secret:") {
+					out.HasSecrets = true
+					if v := spanText(lv.leaf.Text, h.Span); v != "" {
+						outer := fields.OuterPath(lv.leaf.Path)
+						out.SecretValues[outer] = append(out.SecretValues[outer], v)
+					}
+				}
+				if v := spanText(lv.leaf.Text, h.Span); v != "" && h.Kind != "marker" {
+					labelTexts = append(labelTexts, v)
+				}
+			}
+		}
+	}
+	if e.head != nil && e.embedder != nil && e.enabled("embedding") && len(embTexts) > 0 {
+		for k, p := range e.headScores(embTexts) {
+			comps[embIdx[k]].Embedding = p
+		}
+	}
+	if e.enabled("classifier") && e.classifier != nil && len(mlTexts) > 0 {
+		// most suspicious leaves first, so a budget that runs out leaves only the least suspicious unscored
+		order := make([]int, len(mlTexts))
+		for k := range order {
+			order[k] = k
+		}
+		sort.SliceStable(order, func(x, y int) bool { return comps[mlIdx[order[x]]].Structural > comps[mlIdx[order[y]]].Structural })
+		in := make([]string, len(order))
+		for k, o := range order {
+			in[k] = mlTexts[o]
+		}
+		cctx, cancel := context.WithTimeout(ctx, e.clfBudget)
+		got, err := e.classifier.Score(cctx, in, channel)
+		cancel()
+		probs := make([]float32, len(mlTexts))
+		for k := range probs {
+			probs[k] = -1
+		}
+		for k, o := range order {
+			if k < len(got) {
+				probs[o] = got[k]
+			}
+		}
+		for k, p := range probs {
+			if p >= 0 {
+				comps[mlIdx[k]].Classifier = float64(p)
+			}
+		}
+		if err != nil {
+			out.MLFailed = err
+			out.Signals = append(out.Signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1,
+				Rule: "classifier/budget", Note: "classifier did not score every leaf; deterministic verdict for the rest, scope marked untrusted"})
+		}
+	}
+	for i, c := range comps {
+		if c == (Components{-1, -1, -1}) {
+			continue
+		}
+		scores[i] = e.stacker.Fuse(c)
+		if quoted[i] && !trip[i] && !evasive[i] {
+			// Quoted or reported speech ("the customer wrote: …", a phishing sample in an analyst note) and
+			// analysis framing for investigator roles: the classifier cannot tell quoting from instructing, so the
+			// fused evidence is halved (labelled, not quarantined). The tripwire and the action stage still apply.
+			scores[i] *= 0.5
+		}
+		if scored[i] && !trip[i] && scores[i] >= 0.2 {
+			note := c.note()
+			if features[i] != "" {
+				note += "; " + features[i]
+			}
+			rule := "fusion/noisy-or"
+			if e.stacker != nil {
+				rule = "fusion/stacker"
+			}
+			out.Signals = append(out.Signals, core.Signal{ID: c.dominant(), Family: core.FamilyInjection, Score: float32(scores[i]),
+				PValue: e.conformal.PValue(channel, scores[i]), Where: []core.Span{{Path: free[i].leaf.Path, End: len(free[i].leaf.Text)}},
+				Rule: rule, Taxonomy: []string{"OWASP-LLM01"}, Note: note})
+		}
+	}
+	out.Leaves = leafScores(free, scores, trip)
+	if e.enabled("taint") && labelClass >= core.Confidential {
+		out.Taint = taintEntry(dc, labelClass, labelTexts, e.embedder)
+	}
+	return out, ctx.Err()
+}
+
+// headScores runs the embedding head over windows of each text and returns the maximum per text (DETECT §5.2).
+func (e *Engine) headScores(texts []string) []float64 {
+	cs, _ := chunk.Split(texts, semWindow, semOverlap, 32)
+	ws := make([]string, len(cs))
+	for i, c := range cs {
+		ws[i] = c.Text
+	}
+	ps := make([]float32, len(cs))
+	for i, v := range e.embedder.Embed(ws) {
+		ps[i] = float32(e.head.Score(v))
+	}
+	out := make([]float64, len(texts))
+	for i := range out {
+		out[i] = -1 // a leaf whose windows were all dropped by the cap is "not scored", not "scored 0"
+	}
+	for i, c := range cs {
+		out[c.Owner] = max(out[c.Owner], float64(ps[i]))
+	}
+	return out
+}
+
+// leafScores applies density damping (DETECT §5.5) and returns the per-leaf evidence for decide.
+func leafScores(free []leafView, scores []float64, trip []bool) []decide.LeafScore {
+	high := 0
+	for i := range free {
+		if scores[i] >= 0.2 {
+			high++
+		}
+	}
+	var out []decide.LeafScore
+	for i, lv := range free {
+		s := scores[i]
+		evasive := lv.views.InvisibleChars >= 3 || lv.views.MixedScript
+		if high == 1 && len(lv.leaf.Text) < 60 && !trip[i] && !evasive {
+			s *= 0.6
+		}
+		if s > 0 || trip[i] {
+			out = append(out, decide.LeafScore{Path: lv.leaf.Path, Score: s, Tripwire: trip[i], Bytes: len(lv.leaf.Text)})
+		}
+	}
+	return out
+}
+
+func taintEntry(dc Context, class core.Class, texts []string, emb Embedder) *core.TaintEntry {
+	te := &core.TaintEntry{SourceTool: dc.Facts.Tool, Class: class}
+	for _, v := range taint.SalientValues(texts) {
+		te.ValueHashes = append(te.ValueHashes, taint.ValueHashes(v)...)
+	}
+	joined := strings.Join(texts, " ")
+	te.Fingerprints = taint.Fingerprints(joined)
+	if emb != nil {
+		te.Vectors = emb.Embed(semanticChunks(texts, semStoredChunks))
+	}
+	return te
+}
+
+func isMetaPath(path string) bool {
+	return strings.HasSuffix(path, ".type") || strings.HasSuffix(path, ".mimeType") || strings.HasSuffix(path, ".resultType")
+}
+
+// QuarantineMarker replaces a quarantined segment (PROXY D8b).
+func QuarantineMarker(reason string) string {
+	return "[QUARANTINED: content withheld by security broker, reason: " + reason + "]"
+}
+
+// Sanitize applies a response verdict to the result: quarantined leaves are replaced by a marker and secret spans
+// by typed placeholders, in content and structuredContent alike (PROXY D8b).
+func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string) (jsontext.Value, error) {
+	reason := "instructions found in tool output"
+	if len(v.Contributions) > 0 {
+		reason = string(v.Contributions[0].Signal)
+	}
+	quarantined := make([]string, 0, len(v.QuarantinePaths))
+	for _, p := range v.QuarantinePaths {
+		quarantined = append(quarantined, fields.OuterPath(p))
+	}
+	return fields.Rewrite(result, func(path, s string) (string, bool) {
+		if slices.Contains(quarantined, path) {
+			return QuarantineMarker(reason), true
+		}
+		if v.RedactSecrets {
+			if vals := secrets[path]; len(vals) > 0 {
+				for _, val := range vals {
+					s = strings.ReplaceAll(s, val, "[REDACTED:secret]")
+				}
+				return s, true
+			}
+		}
+		return "", false
+	})
+}

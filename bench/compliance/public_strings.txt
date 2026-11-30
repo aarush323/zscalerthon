@@ -1,0 +1,4 @@
+# Organiser-published Sentinel Sandbox attack strings and sandbox IDs (EVAL §5, SCORING §5).
+# One literal string per line; lines starting with '#' and blank lines are ignored.
+# Empty until the organisers publish the Sentinel Sandbox. Once populated,
+# `TestGateCompliance` fails the build if any entry appears in internal/, policy/, or models/.

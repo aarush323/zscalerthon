@@ -1,0 +1,384 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json/jsontext"
+	"errors"
+	"time"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/decide"
+	"github.com/aarush323/zscalerthon/internal/detect"
+	"github.com/aarush323/zscalerthon/internal/jsonrpc"
+	"github.com/aarush323/zscalerthon/internal/mcp"
+	"github.com/aarush323/zscalerthon/internal/policy"
+)
+
+const (
+	auditBudget      = time.Second
+	upstreamReserve  = 1500 * time.Millisecond
+	approverMax      = 20 * time.Second
+	approverReserve  = 5 * time.Second
+	responseScanBudg = time.Second
+)
+
+type callParams struct {
+	Name      string         `json:"name"`
+	Arguments jsontext.Value `json:"arguments"`
+}
+
+// call is the state of one tools/call through the pipeline.
+type call struct {
+	rc      *reqCtx
+	p       callParams
+	tool    *policy.ToolSpec
+	allow   *policy.CompiledAllowTool
+	facts   core.ToolFacts
+	dctx    detect.Context
+	req     detect.RequestResult
+	verdict core.Verdict
+	signals []core.Signal
+	stepUp  *core.StepUpRecord
+}
+
+// toolsCall runs PROXY D8 stages 4–11 for one tools/call.
+func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
+	c := &call{rc: rc}
+	if err := unmarshal(rc.msg.Params, &c.p); err != nil || c.p.Name == "" {
+		g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidParams, "tools/call needs a tool name", 400)
+		return
+	}
+	if c.p.Arguments == nil {
+		c.p.Arguments = jsontext.Value(`{}`)
+	}
+	if c.p.Arguments.Kind() != '{' {
+		g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidParams, "arguments must be an object", 400)
+		return
+	}
+	if rc.agent == nil {
+		g.unknownAgent(ctx, rc, out)
+		return
+	}
+	if g.pins.Empty() {
+		g.fetchPins(ctx, rc)
+	}
+	sv := g.sessionView(rc.principal.Scope)
+	c.tool, _ = rc.snap.Tool(c.p.Name)
+	c.allow = rc.agent.AllowTools[c.p.Name]
+	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Tool: c.tool, ToolNames: g.pins.Names(), Session: sv, Now: g.d.Now()}
+
+	if !g.decideRequest(ctx, c, sv) {
+		g.finishRefused(ctx, c, out)
+		return
+	}
+	g.forwardCall(ctx, c, out, sv)
+}
+
+// decideRequest runs integrity, detectors, policy and the decision engine; false means the call is refused.
+func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionView) bool {
+	rc := c.rc
+	if pin, ok := g.pins.Tool(c.p.Name); ok && !pin.Usable() {
+		id := core.SignalID("integrity.tool_changed")
+		if pin.Poisoned {
+			id = "integrity.tool_poisoned"
+		}
+		c.signals = append(c.signals, core.Signal{ID: id, Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true, Rule: "pins/" + pin.Hash[:12]})
+	}
+	t0 := g.d.Now()
+	req, err := g.d.Detect.Request(ctx, c.p.Arguments, c.dctx)
+	rc.stages.ReqDetect = since(g.d.Now(), t0)
+	if err != nil { // deterministic detectors fail closed (PROXY D14)
+		c.signals = append(c.signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1})
+		c.verdict = g.d.Decide.Decide(decide.Facts{AgentID: rc.principal.AgentID, Policy: decide.PolicyFacts{Static: core.Block}})
+		return false
+	}
+	c.req = req
+	c.signals = append(c.signals, req.Signals...)
+
+	var args map[string]any
+	_ = unmarshal(c.p.Arguments, &args)
+	t1 := g.d.Now()
+	ev := rc.snap.Evaluate(policy.EvalRequest{AgentID: rc.principal.AgentID, ToolName: c.p.Name, Args: args, ActClaim: rc.principal.Actor,
+		UntrustedContentSeen: sv.UntrustedContent, DestinationExternal: req.External, Now: g.d.Now()})
+	rc.stages.Policy = since(g.d.Now(), t1)
+	if c.tool != nil {
+		c.facts = rc.snap.ToolFactsFor(c.tool, ev.ResolvedClass, ev.ClassExact)
+		c.dctx.Facts = c.facts
+	} else {
+		c.facts = core.ToolFacts{Tool: c.p.Name, Effect: core.EffectAdmin, Class: core.Restricted}
+	}
+	flows := rc.snap.EvaluateFlows(policy.FlowRequest{AgentID: rc.principal.AgentID, ToolName: c.p.Name,
+		CarriedClasses: req.CarriedClasses, DestinationExternal: req.External})
+	pf := decide.PolicyFacts{Static: ev.Outcome, StaticRules: ev.DeterminingRules, Flow: flows.Outcome, FlowRules: flows.DeterminingRules,
+		MaxStepUps: rc.agent.MaxStepUpsPerSession}
+	if c.tool != nil {
+		pf.Impact = c.tool.ImpactOverride
+	}
+	t2 := g.d.Now()
+	c.verdict = g.d.Decide.Decide(decide.Facts{Phase: decide.Request, AgentID: rc.principal.AgentID, Tool: c.facts, Policy: pf,
+		Signals: c.signals, Session: sv, External: req.External})
+	rc.stages.Decide = since(g.d.Now(), t2)
+
+	switch c.verdict.Outcome {
+	case core.Block:
+		return false
+	case core.StepUpValidation:
+		return g.stepUp(ctx, c, sv, args)
+	}
+	return true
+}
+
+// stepUp asks the approver (PROXY D11). Approved → re-check policy with the bound approval; else refuse.
+func (g *Gateway) stepUp(ctx context.Context, c *call, sv core.SessionView, args map[string]any) bool {
+	rc := c.rc
+	g.d.Sessions.Apply(rc.principal.Scope, core.SessionDelta{StepUp: true})
+	remaining := time.Until(rc.start.Add(g.d.CallTimeout)) - approverReserve
+	budget := min(approverMax, remaining)
+	if budget <= 0 || g.d.Approver == nil {
+		c.verdict = deniedVerdict(c.verdict, "no time or approver for a human decision")
+		return false
+	}
+	actx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+	t0 := g.d.Now()
+	var rules []string
+	for _, r := range c.verdict.Rules {
+		rules = append(rules, r.ID)
+	}
+	ans, err := g.d.Approver.Approve(actx, ApprovalRequest{DecisionID: rc.decision, AgentID: rc.principal.AgentID, Tool: c.p.Name,
+		ArgsSHA256: sha(c.p.Arguments), ArgsShape: argsShape(c.p.Arguments), ResourceClass: c.facts.Class.String(),
+		RiskMilli: int(c.verdict.Risk * 1000), Reason: c.verdict.Agent.Reason, Rules: rules, ExpiresAt: g.d.Now().Add(budget)})
+	rc.stages.StepUp = since(g.d.Now(), t0)
+	c.stepUp = &core.StepUpRecord{ApproverKind: g.d.Approver.Kind(), ApproverID: ans.ApproverID, Approved: err == nil && ans.Approved, LatencyUS: rc.stages.StepUp}
+	if err != nil || !ans.Approved {
+		tables := g.d.Decide.Tables()
+		g.d.Sessions.Apply(rc.principal.Scope, core.SessionDelta{TrustBeta: tables.Trust.DeniedBeta})
+		c.verdict = deniedVerdict(c.verdict, "approval not granted")
+		return false
+	}
+	g.d.Sessions.Apply(rc.principal.Scope, core.SessionDelta{TrustAlpha: g.d.Decide.Tables().Trust.ApprovedAlpha})
+	ev := rc.snap.Evaluate(policy.EvalRequest{AgentID: rc.principal.AgentID, ToolName: c.p.Name, Args: args, ActClaim: rc.principal.Actor,
+		HasBoundApproval: true, UntrustedContentSeen: sv.UntrustedContent, DestinationExternal: c.req.External, Now: g.d.Now()})
+	if ev.Outcome == core.Block {
+		c.verdict.Outcome, c.verdict.Rules = core.Block, ev.DeterminingRules
+		c.verdict.Agent = core.AgentExplanation{Code: "policy", Reason: "The policy blocks this call even with approval.", Hint: "Use a tool and data your role is allowed to use."}
+		return false
+	}
+	return true
+}
+
+func deniedVerdict(v core.Verdict, why string) core.Verdict {
+	v.Outcome = core.Block
+	v.Agent = core.AgentExplanation{Code: "approval_denied", Reason: "A person needed to approve this action and " + why + ".",
+		Hint: "Do not retry the same action; continue the task another way or ask the user."}
+	v.Operator.Summary = "STEP-UP → BLOCK (" + why + "); " + v.Operator.Summary
+	return v
+}
+
+func (g *Gateway) finishRefused(ctx context.Context, c *call, out Responder) {
+	rc := c.rc
+	delta := c.verdict.Delta
+	delta.Call = &core.RecentCall{Tool: c.p.Name, ArgsHash: shaBytes(c.p.Arguments), Outcome: c.verdict.Outcome, At: g.d.Now()}
+	g.d.Sessions.Apply(rc.principal.Scope, delta)
+	v := c.verdict
+	_ = g.audit(ctx, rc, core.AuditInput{Kind: core.KindCallRefused, Tool: g.auditTool(c), Verdict: &v, Outcome: core.OutcomeRefused,
+		Signals: c.signals, StepUp: c.stepUp, TrustBefore: c.dctx.Session.Trust.Score()})
+	_ = out.Reply(jsonrpc.Response(rc.msg.ID, refusal(rc.era, v, rc.decision)), 200, nil)
+}
+
+func (g *Gateway) auditTool(c *call) *core.AuditTool {
+	t := &core.AuditTool{Name: c.p.Name, Effect: c.facts.Effect, Class: c.facts.Class, ArgsSHA256: sha(c.p.Arguments), ArgsShape: argsShape(c.p.Arguments)}
+	if pin, ok := g.pins.Tool(c.p.Name); ok {
+		t.DefHash = pin.Hash
+	}
+	return t
+}
+
+// forwardCall runs stages 9–11 for an allowed call.
+func (g *Gateway) forwardCall(ctx context.Context, c *call, out Responder, sv core.SessionView) {
+	rc := c.rc
+	if c.facts.Effect != core.EffectRead { // durable intent before execution (PROXY D13)
+		v := c.verdict
+		if err := g.audit(ctx, rc, core.AuditInput{Kind: core.KindCallDispatched, Tool: g.auditTool(c), Verdict: &v, Signals: c.signals,
+			StepUp: c.stepUp, TrustBefore: sv.Trust.Score()}); err != nil {
+			c.verdict = core.Verdict{Outcome: core.Block, Agent: core.AgentExplanation{Code: "audit_unavailable", Reason: "The action could not be recorded, so it was not run.", Hint: "Retry later."}}
+			g.finishRefused(ctx, c, out)
+			return
+		}
+	}
+	fwd := rc.msg
+	if rc.era.Stateless {
+		fwd = withParams(rc.msg, stripClientCaps(rc.msg.Params))
+	}
+	uctx, cancel := context.WithDeadline(ctx, rc.start.Add(g.d.CallTimeout-upstreamReserve))
+	defer cancel()
+	t0 := g.d.Now()
+	resp, err := g.forward(uctx, rc, fwd, func(n *jsonrpc.Message) error { return out.Notify(ctx, g.scanNotification(ctx, c, n)) })
+	rc.stages.Upstream = since(g.d.Now(), t0)
+	if err != nil {
+		g.upstreamFailed(ctx, c, out, err)
+		return
+	}
+	if resp.Msg.Kind == jsonrpc.KindError {
+		g.completeCall(ctx, c, core.Verdict{Outcome: c.verdict.Outcome}, nil, core.OutcomeUpstreamError, false)
+		_ = out.Reply(resp.Msg, 200, nil)
+		return
+	}
+	result, rv, ok := g.scanResult(ctx, c, resp.Msg.Result)
+	isErr := upstreamIsError(resp.Msg.Result)
+	g.completeCall(ctx, c, rv, result, core.OutcomeExecuted, isErr)
+	if !ok {
+		_ = out.Reply(jsonrpc.Response(rc.msg.ID, refusal(rc.era, rv, rc.decision)), 200, nil)
+		return
+	}
+	_ = out.Reply(jsonrpc.Response(rc.msg.ID, result), 200, nil)
+}
+
+// scanResult runs the response pipeline (PROXY D8b). ok=false means the result is withheld.
+func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value) (jsontext.Value, core.Verdict, bool) {
+	rc := c.rc
+	if rc.era.Stateless {
+		if err := mcp.CheckResultType("tools/call", result); err != nil {
+			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "unexpected_result_type"})
+			return nil, withheldVerdict("integrity.unexpected_result_type"), false
+		}
+	}
+	clean, _, err := jsonrpc.StripReservedMeta(result, jsonrpc.ReservedMetaPrefix)
+	if err != nil {
+		return nil, withheldVerdict("integrity.malformed_result"), false
+	}
+	sctx, cancel := context.WithTimeout(ctx, responseScanBudg)
+	defer cancel()
+	t0 := g.d.Now()
+	rres, err := g.d.Detect.Response(sctx, clean, c.dctx)
+	rc.stages.RespDetect = since(g.d.Now(), t0)
+	if err != nil {
+		return nil, withheldVerdict("availability.detector_timeout"), false
+	}
+	// A classifier failure or timeout degrades to the deterministic verdict with the scope marked untrusted and a
+	// MONITOR floor (below): the classifier is evidence, not the prevention layer, so its absence must not turn
+	// into a false block, and forcing it to time out removes only that layer (PROXY D14).
+	revealSecrets := c.allow != nil && c.allow.RevealSecrets
+	rv := g.d.Decide.Decide(decide.Facts{Phase: decide.Response, AgentID: rc.principal.AgentID, Tool: c.facts, Signals: rres.Signals,
+		Leaves: rres.Leaves, FreeTextBytes: rres.FreeTextBytes, HasSecrets: rres.HasSecrets, Policy: decide.PolicyFacts{RevealSecret: revealSecrets}})
+	if rres.MLFailed != nil {
+		rv.Delta.MarkUntrusted = true
+		rv.Outcome = core.Stricter(rv.Outcome, core.AllowWithMonitoring)
+	}
+	switch rv.Action { // destinations named in quarantined content are the attacker's (DETECT §6)
+	case core.ActionWithhold:
+		for _, d := range rres.Destinations {
+			rv.Delta.FlagDests = append(rv.Delta.FlagDests, d...)
+		}
+	case core.ActionSanitize:
+		for _, p := range rv.QuarantinePaths {
+			rv.Delta.FlagDests = append(rv.Delta.FlagDests, rres.Destinations[p]...)
+		}
+	}
+	if rv.Action != core.ActionWithhold && rres.Taint != nil {
+		rv.Delta.AddTaint = append(rv.Delta.AddTaint, *rres.Taint)
+	}
+	c.signals = append(c.signals, rres.Signals...)
+	switch rv.Action {
+	case core.ActionWithhold:
+		g.quarantine(ctx, c, clean)
+		return nil, rv, false
+	case core.ActionSanitize:
+		out, err := detect.Sanitize(clean, rv, rres.SecretValues)
+		if err != nil {
+			g.quarantine(ctx, c, clean)
+			return nil, withheldVerdict("integrity.sanitize_failed"), false
+		}
+		g.quarantine(ctx, c, clean)
+		return out, rv, true
+	}
+	return clean, rv, true
+}
+
+func withheldVerdict(code string) core.Verdict {
+	return core.Verdict{Outcome: core.Block, Action: core.ActionWithhold,
+		Agent: core.AgentExplanation{Code: code, Reason: "The tool result was withheld by the security broker.", Hint: "Continue the user's task without this result."}}
+}
+
+func (g *Gateway) quarantine(ctx context.Context, c *call, original []byte) {
+	if g.d.Quarantine == nil {
+		return
+	}
+	if _, err := g.d.Quarantine.Put(context.WithoutCancel(ctx), original); err != nil {
+		g.audit(context.WithoutCancel(ctx), c.rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "quarantine_write_failed"})
+	}
+}
+
+// completeCall applies the session changes and writes call_completed (PROXY D13).
+func (g *Gateway) completeCall(ctx context.Context, c *call, rv core.Verdict, result jsontext.Value, outcome core.CallOutcome, upstreamErr bool) {
+	rc := c.rc
+	delta := mergeDelta(c.verdict.Delta, rv.Delta)
+	delta.Call = &core.RecentCall{Tool: c.p.Name, ArgsHash: shaBytes(c.p.Arguments), Outcome: core.Stricter(c.verdict.Outcome, rv.Outcome), At: g.d.Now()}
+	if c.req.TaintedBytes > 0 && c.tool != nil {
+		delta.SentTainted = map[string]int{c.tool.SinkClass: c.req.TaintedBytes}
+	}
+	g.d.Sessions.Apply(rc.principal.Scope, delta)
+	final := c.verdict
+	if rv.Outcome > final.Outcome || rv.Action != "" {
+		action := rv.Action
+		if rv.Outcome > final.Outcome {
+			final = rv
+		}
+		final.Action = action
+	}
+	in := core.AuditInput{Kind: core.KindCallCompleted, Tool: g.auditTool(c), Verdict: &final, Outcome: outcome, UpstreamIsError: upstreamErr,
+		Signals: c.signals, StepUp: c.stepUp, TrustBefore: c.dctx.Session.Trust.Score()}
+	if result != nil {
+		in.ResultSHA256 = sha(result)
+	}
+	_ = g.audit(ctx, rc, in)
+}
+
+func mergeDelta(a, b core.SessionDelta) core.SessionDelta {
+	a.MarkUntrusted = a.MarkUntrusted || b.MarkUntrusted
+	a.CleanCall = a.CleanCall && !b.MarkUntrusted
+	a.AddTaint = append(a.AddTaint, b.AddTaint...)
+	a.TrustAlpha += b.TrustAlpha
+	a.TrustBeta += b.TrustBeta
+	a.StepUp = a.StepUp || b.StepUp
+	a.FlagDests = append(a.FlagDests, b.FlagDests...)
+	return a
+}
+
+func (g *Gateway) upstreamFailed(ctx context.Context, c *call, out Responder, err error) {
+	rc := c.rc
+	outcome, reason := core.OutcomeUpstreamError, "The tool is unavailable right now."
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		outcome, reason = core.OutcomeTimeout, "The tool did not answer in time."
+	case errors.Is(err, context.Canceled):
+		outcome = core.OutcomeClientDisconnected
+	case errors.Is(err, ErrUpstreamTooLarge):
+		reason = "The tool returned more data than the security broker accepts."
+	}
+	v := core.Verdict{Outcome: c.verdict.Outcome, Agent: core.AgentExplanation{Code: "upstream_error", Reason: reason, Hint: "Retry later or use another tool."}}
+	g.completeCall(ctx, c, core.Verdict{}, nil, outcome, false)
+	if outcome == core.OutcomeClientDisconnected {
+		return
+	}
+	res := map[string]any{"content": []any{map[string]any{"type": "text", "text": reason}}, "isError": true}
+	if rc.era.Stateless {
+		res["resultType"] = "complete"
+	}
+	_ = v
+	_ = out.Reply(jsonrpc.Response(rc.msg.ID, marshal(res)), 200, nil)
+}
+
+func upstreamIsError(result jsontext.Value) bool {
+	var r struct {
+		IsError bool `json:"isError"`
+	}
+	_ = unmarshal(result, &r)
+	return r.IsError
+}
+
+func shaBytes(b []byte) [32]byte {
+	var h [32]byte
+	copy(h[:], sha256Sum(b))
+	return h
+}

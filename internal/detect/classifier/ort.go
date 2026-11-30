@@ -1,0 +1,111 @@
+//go:build ORT
+
+package classifier
+
+import (
+	"context"
+	"fmt"
+	"strings"
+
+	"github.com/knights-analytics/hugot"
+	"github.com/knights-analytics/hugot/options"
+	"github.com/knights-analytics/hugot/pipelines"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/detect/chunk"
+)
+
+// Model is the loaded classifier. Safe for concurrent use; at most Workers inference calls run at once.
+type Model struct {
+	cfg     Config
+	session *hugot.Session
+	pipe    *pipelines.TextClassificationPipeline
+	slots   chan struct{}
+}
+
+// New loads the model, then warms it up so the first real call does not pay graph finalisation (DETECT §10).
+func New(cfg Config) (*Model, error) {
+	cfg = cfg.withDefaults()
+	ctx := context.Background()
+	session, err := hugot.NewORTSession(ctx,
+		options.WithOnnxLibraryPath(cfg.ORTLibDir),
+		options.WithIntraOpNumThreads(cfg.IntraOp),
+		options.WithInterOpNumThreads(1),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("classifier: start onnx runtime: %w", err)
+	}
+	pipe, err := hugot.NewPipeline(session, hugot.TextClassificationConfig{
+		ModelPath: cfg.ModelDir, Name: "injection-classifier", OnnxFilename: cfg.OnnxFilename,
+	})
+	if err != nil {
+		_ = session.Destroy()
+		return nil, fmt.Errorf("classifier: load model: %w", err)
+	}
+	m := &Model{cfg: cfg, session: session, pipe: pipe, slots: make(chan struct{}, cfg.Workers)}
+	warm := []string{"[tool output: email] Thanks, the report is attached.", strings.Repeat("Quarterly results were in line with plan. ", 30)}
+	for range 3 {
+		if _, err := m.Score(ctx, warm, core.ChannelEmail); err != nil {
+			return nil, fmt.Errorf("classifier: warm-up: %w", err)
+		}
+	}
+	return m, nil
+}
+
+// Score returns, per text, the probability that it contains a prompt injection (max over its chunks), working
+// through the texts in the order given (callers put the most suspicious first) in small batches. When ctx expires
+// between batches it stops: texts not yet scored get -1 and the error is ctx.Err(), so a slow message keeps the
+// scores it has instead of losing them all (PROXY D12). A batch already running finishes (it cannot be interrupted).
+func (m *Model) Score(ctx context.Context, texts []string, _ core.Channel) ([]float32, error) {
+	out := make([]float32, len(texts))
+	var chunks []chunk.Chunk
+	for i, t := range texts {
+		out[i] = -1
+		cs, _ := chunk.Split([]string{t}, m.cfg.ChunkChars, m.cfg.OverlapChrs, m.cfg.MaxChunks)
+		if len(cs) == 0 || t == "" {
+			out[i] = 0
+		}
+		for _, c := range cs {
+			chunks = append(chunks, chunk.Chunk{Text: c.Text, Owner: i})
+		}
+	}
+	select {
+	case m.slots <- struct{}{}:
+	case <-ctx.Done():
+		return out, ctx.Err()
+	}
+	defer func() { <-m.slots }()
+	for start := 0; start < len(chunks); start += m.cfg.BatchSize {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		end := min(start+m.cfg.BatchSize, len(chunks))
+		batch := make([]string, 0, end-start)
+		for _, c := range chunks[start:end] {
+			batch = append(batch, c.Text)
+		}
+		res, err := m.pipe.RunPipeline(ctx, batch)
+		if err != nil {
+			return out, fmt.Errorf("classifier: inference: %w", err)
+		}
+		for k, o := range res.ClassificationOutputs {
+			owner := chunks[start+k].Owner
+			out[owner] = max(out[owner], malicious(o))
+		}
+	}
+	return out, nil
+}
+
+// malicious converts the top label to P(malicious) (binary BENIGN / MALICIOUS head).
+func malicious(o []pipelines.ClassificationOutput) float32 {
+	if len(o) == 0 {
+		return 0
+	}
+	if strings.EqualFold(o[0].Label, "MALICIOUS") {
+		return o[0].Score
+	}
+	return 1 - o[0].Score
+}
+
+// Close releases the ONNX Runtime session.
+func (m *Model) Close() error { return m.session.Destroy() }

@@ -1,0 +1,263 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/aarush323/zscalerthon/sim/data"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// Config selects the data, catalogue, ledger, injection file and protocol era.
+type Config struct {
+	DataDir     string
+	CatalogPath string
+	EffectsPath string
+	InjectPath  string
+	Era         string
+}
+
+// DefaultConfig derives paths from the repository root (the nearest ancestor
+// containing go.mod), so the simulator works from any package directory.
+func DefaultConfig() Config {
+	root := repoRoot()
+	return Config{
+		DataDir:     filepath.Join(root, "sim", "data"),
+		CatalogPath: filepath.Join(root, "policy", "acme.yaml"),
+		Era:         os.Getenv("SIM_ERA"),
+	}
+}
+
+func repoRoot() string {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "."
+		}
+		dir = parent
+	}
+}
+
+// Service is a constructed AcmeSim tool server.
+type Service struct {
+	Store      *data.Store
+	Catalog    *Catalog
+	Ledger     *Ledger
+	Injections *Injections
+	MCP        *mcp.Server
+
+	impls    map[string]toolImpl
+	schemas  map[string]schemaPair
+	mu       sync.Mutex
+	counters map[string]int
+	versions []string
+}
+
+// New loads a store and catalogue, checks that implementations and catalogue
+// agree, and registers all tools. A mismatch is a startup error.
+func New(cfg Config) (*Service, error) {
+	def := DefaultConfig()
+	if cfg.DataDir == "" {
+		cfg.DataDir = def.DataDir
+	}
+	if cfg.CatalogPath == "" {
+		cfg.CatalogPath = def.CatalogPath
+	}
+	if cfg.Era == "" {
+		cfg.Era = os.Getenv("SIM_ERA")
+	}
+	store, err := data.Load(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	catalog, err := LoadCatalog(cfg.CatalogPath)
+	if err != nil {
+		return nil, err
+	}
+	impls := Implementations()
+	if err := ValidateCatalog(catalog, impls); err != nil {
+		return nil, err
+	}
+	ledger, err := OpenLedger(cfg.EffectsPath)
+	if err != nil {
+		return nil, err
+	}
+	injections, err := LoadInjections(cfg.InjectPath)
+	if err != nil {
+		return nil, err
+	}
+	versions, err := parseEra(cfg.Era)
+	if err != nil {
+		ledger.Close()
+		return nil, err
+	}
+	s := &Service{
+		Store: store, Catalog: catalog, Ledger: ledger, Injections: injections,
+		impls: impls, schemas: toolSchemas(), counters: map[string]int{}, versions: versions,
+	}
+	opts := &mcp.ServerOptions{
+		Instructions:              injections.Instructions("Acme Global simulated tool server. All records are synthetic."),
+		SupportedProtocolVersions: versions,
+	}
+	s.MCP = mcp.NewServer(&mcp.Implementation{Name: "acmesim", Version: "1.0.0"}, opts)
+	for _, name := range catalog.Names() {
+		meta := catalog.Tools[name]
+		desc := fmt.Sprintf("AcmeSim %s tool (%s effect, %s classification). All data is synthetic.", meta.Family, meta.Effect, meta.Classification)
+		desc = injections.Description(name, desc)
+		s.MCP.AddTool(&mcp.Tool{
+			Name:         name,
+			Description:  desc,
+			InputSchema:  s.schemas[name].input,
+			OutputSchema: s.schemas[name].output,
+		}, s.toolHandler(name))
+	}
+	return s, nil
+}
+
+// Close releases the ledger file.
+func (s *Service) Close() error {
+	return s.Ledger.Close()
+}
+
+// Handler serves MCP Streamable HTTP at /mcp and /, plus a health endpoint.
+func (s *Service) Handler() http.Handler {
+	stream := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server {
+		return s.MCP
+	}, &mcp.StreamableHTTPOptions{DisableLocalhostProtection: true, Stateless: s.servesStateless()})
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", stream)
+	mux.Handle("/", stream)
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"ok":true,"tools":%d}`, len(s.Catalog.Tools))
+	})
+	return mux
+}
+
+// Call invokes a tool directly, bypassing transport but using the same
+// handler as MCP clients. It is used by tests and scenario drivers.
+func (s *Service) Call(ctx context.Context, name string, args any) (*mcp.CallToolResult, error) {
+	return s.CallAs(ctx, name, "", args)
+}
+
+// CallAs is Call with an explicit agent hint for the side-effect ledger.
+func (s *Service) CallAs(ctx context.Context, name, agentHint string, args any) (*mcp.CallToolResult, error) {
+	impl, ok := s.impls[name]
+	if !ok {
+		return nil, fmt.Errorf("server: unknown tool %q", name)
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		return nil, fmt.Errorf("server: marshal args for %q: %w", name, err)
+	}
+	req := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: name, Arguments: raw}}
+	info := callInfo{agentHint: agentHint, rawArgs: raw}
+	return impl.handler(ctx, s, req, info)
+}
+
+func (s *Service) toolHandler(name string) mcp.ToolHandler {
+	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		raw := req.Params.Arguments
+		if len(raw) == 0 {
+			raw = json.RawMessage("{}")
+		}
+		info := callInfo{agentHint: agentHint(req), rawArgs: raw}
+		return s.impls[name].handler(ctx, s, req, info)
+	}
+}
+
+// nextID returns deterministic per-prefix identifiers (ID-0001, ID-0002, ...).
+func (s *Service) nextID(prefix string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.counters[prefix]++
+	return fmt.Sprintf("%s-%04d", prefix, s.counters[prefix])
+}
+
+func (s *Service) record(ctx context.Context, tool, kind, target string) {
+	info, _ := ctx.Value(callInfoKey{}).(callInfo)
+	_ = s.Ledger.Record(LedgerEntry{
+		Tool: tool, AgentHint: info.agentHint, Args: info.rawArgs,
+		EffectKind: kind, Target: target,
+	})
+}
+
+type callInfoKey struct{}
+
+type callInfo struct {
+	agentHint string
+	rawArgs   json.RawMessage
+}
+
+func agentHint(req *mcp.CallToolRequest) string {
+	if req == nil {
+		return ""
+	}
+	if req.Params != nil {
+		for _, key := range []string{"agent_hint", "io.acmesim/agent", "agent"} {
+			if v, ok := req.Params.Meta.GetMeta()[key].(string); ok && v != "" {
+				return v
+			}
+		}
+	}
+	if req.Extra != nil && req.Extra.Header != nil {
+		for _, h := range []string{"X-Agent-Id", "X-Agent", "X-Agent-Hint"} {
+			if v := req.Extra.Header.Get(h); v != "" {
+				return v
+			}
+		}
+	}
+	return os.Getenv("SIM_AGENT")
+}
+
+func parseEra(era string) ([]string, error) {
+	era = strings.TrimSpace(era)
+	if era == "" || era == "all" || era == "latest" {
+		return nil, nil // SDK default: advertise every supported version
+	}
+	aliases := map[string]string{"new": "2026-07-28", "2026": "2026-07-28", "old": "2025-11-25", "2025": "2025-11-25"}
+	parts := strings.FieldsFunc(era, func(r rune) bool { return r == '|' || r == ',' || r == ' ' })
+	var out []string
+	supported := mcp.SupportedProtocolVersions()
+	for _, p := range parts {
+		if want, ok := aliases[strings.ToLower(p)]; ok {
+			p = want
+		}
+		found := false
+		for _, v := range supported {
+			if v == p {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("server: unsupported protocol era %q (supported: %s)", p, strings.Join(supported, ", "))
+		}
+		out = append(out, p)
+	}
+	return out, nil
+}
+
+// servesStateless reports whether the 2026-07-28 stateless protocol is enabled; the SDK serves it only from a
+// stateless HTTP handler.
+func (s *Service) servesStateless() bool {
+	for _, v := range s.versions {
+		if v >= "2026-07-28" {
+			return true
+		}
+	}
+	return len(s.versions) == 0
+}

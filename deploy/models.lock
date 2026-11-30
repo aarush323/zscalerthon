@@ -1,0 +1,24 @@
+# Every binary artefact the broker image downloads at `docker build` (never at runtime).
+# Format: <dest path relative to the target dir> <sha256> <url>
+# Fetched and verified by deploy/fetch-models.sh. Licences: see THIRD_PARTY_LICENSES.md.
+#
+# Prompt Guard 2 22M, INT8 ONNX export (gravitee-io mirror of meta-llama/Llama-Prompt-Guard-2-22M), revision da68d0f.
+# Llama 4 Community License; LICENSE and NOTICE ship in the image under /licenses.
+# Fallback if this mirror disappears (Apache-2.0): protectai/deberta-v3-base-prompt-injection-v2 (DETECT §10).
+models/pg2-22m/model.quant.onnx 38c3f03e30a4d5d229aeb7bf638e778322f8179d0ed0d4953eb22f88d8e0cf6b https://huggingface.co/gravitee-io/Llama-Prompt-Guard-2-22M-onnx/resolve/da68d0f6023c7aeaf6b256eec549de295d5e8740/model.quant.onnx
+models/pg2-22m/tokenizer.json 92c8b45d0b12ae0dd9680fbfe9804503542c377d65838558cd0b48a795385dde https://huggingface.co/gravitee-io/Llama-Prompt-Guard-2-22M-onnx/resolve/da68d0f6023c7aeaf6b256eec549de295d5e8740/tokenizer.json
+models/pg2-22m/config.json db1a6dabb734766632a009e17fa72ac4d110505f4be0651654dafc30002461cc https://huggingface.co/gravitee-io/Llama-Prompt-Guard-2-22M-onnx/resolve/da68d0f6023c7aeaf6b256eec549de295d5e8740/config.json
+licenses/LLAMA4_LICENSE 90ae4807183070953bd8da5d7be81c4494920fb54c74359383c8a4536bf003c3 https://huggingface.co/gravitee-io/Llama-Prompt-Guard-2-22M-onnx/resolve/da68d0f6023c7aeaf6b256eec549de295d5e8740/LICENSE
+licenses/LLAMA4_NOTICE 6d70b1303958ace2c652d10ffcb63cdd8436d49bc0e81c97373df4e329fad0c9 https://huggingface.co/gravitee-io/Llama-Prompt-Guard-2-22M-onnx/resolve/da68d0f6023c7aeaf6b256eec549de295d5e8740/NOTICE
+#
+# potion-base-8M static embeddings (minishlab, model2vec), revision bf8b056. MIT licence. Pure Go in the broker
+# (internal/detect/embed); semantic taint (DETECT §7).
+models/potion-base-8m/model.safetensors f65d0f325faadc1e121c319e2faa41170d3fa07d8c89abd48ca5358d9a223de2 https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23/model.safetensors
+models/potion-base-8m/tokenizer.json e67e803f624fb4d67dea1c730d06e1067e1b14d830e2c2202569e3ef0f70bb50 https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23/tokenizer.json
+models/potion-base-8m/config.json 2a6ac0e9aaa356a68a5688070db78fc3a464fefe85d2f06a1905ce3718687553 https://huggingface.co/minishlab/potion-base-8M/resolve/bf8b056651a2c21b8d2565580b8569da283cab23/config.json
+#
+# ONNX Runtime 1.32.0 CPU shared library, from the pinned mirror archive Hugot tests against
+# (microsoft/onnxruntime release assets were unavailable on 2026-11-30). MIT licence.
+# The archive is verified, then only onnxruntime-linux-x64-1.32.0/lib/libonnxruntime.so.1.32.0 is extracted.
+archive/onnxruntime-mirror.zip 9d1b21bc591e251c7702e5a807f8e7fd351d27eec3e899a5d05c5fadfc093192 https://github.com/knights-analytics/hugot/releases/download/v0.8.6/onnxruntime-mirror.zip
+lib/libonnxruntime.so.1.32.0 4213d6d8c42ac4754865849cb139d31fc39127db6a326babf90bbc81a6eb52fc extract:archive/onnxruntime-mirror.zip:onnxruntime-linux-x64-1.32.0/lib/libonnxruntime.so.1.32.0
