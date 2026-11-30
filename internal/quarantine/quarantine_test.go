@@ -257,3 +257,59 @@ func TestConcurrentPuts(t *testing.T) {
 		t.Fatalf("want %d distinct files, got %d: %v", n/2, len(files), files)
 	}
 }
+
+// A closed store must not panic on a later Put: the broker closes it on shutdown while an in-flight call may still
+// reach the withhold path.
+func TestPutAfterCloseReturnsError(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "q")
+	s, err := Open(dir, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if name, err := s.Put(context.Background(), []byte("after close")); err == nil {
+		t.Fatalf("Put after Close = %q, nil error; want an error", name)
+	}
+}
+
+// Open on a path whose parent is a regular file cannot create the directory, and the error must name the path.
+func TestOpenUnderFilePath(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "file")
+	if err := os.WriteFile(f, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Open(filepath.Join(f, "quarantine"), 0)
+	if err == nil {
+		t.Fatal("Open under a regular file must fail")
+	}
+	if !strings.Contains(err.Error(), "quarantine dir") {
+		t.Fatalf("error = %v, want a quarantine dir error", err)
+	}
+}
+
+// A stored file that is not a regular file (a directory left by hand, or a symlink target) must not count towards
+// the cap or be removed, so eviction cannot escape the store.
+func TestEvictionIgnoresNonRegularEntries(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "q")
+	s, err := Open(dir, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	// A subdirectory named like a quarantine entry: ReadDir reports it, evict must skip it.
+	if err := os.MkdirAll(filepath.Join(dir, hashOf([]byte("dir"))), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name, err := s.Put(context.Background(), []byte("payload"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Fatalf("payload evicted by a non-regular entry: %v", err)
+	}
+	if info, err := os.Stat(filepath.Join(dir, hashOf([]byte("dir")))); err != nil || !info.IsDir() {
+		t.Fatalf("subdirectory removed or replaced: info=%v err=%v", info, err)
+	}
+}
