@@ -108,15 +108,23 @@ All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by 
 
 ## P1 — CI and engineering hygiene
 
-- [ ] **Make CI green.** `golangci-lint` reports ~250 findings (mostly style/test code) and `govulncheck` never ran
+- [x] **Make CI green.** `golangci-lint` reports ~250 findings (mostly style/test code) and `govulncheck` never ran
       after it. Trim `.golangci.yml` to meaningful linters (errcheck, govet, staticcheck, ineffassign, unused,
       bodyclose, noctx, gosec where practical), fix those, then re-enable the rest incrementally.
+      Done: the enabled set is the eight bug/resource/security linters; the rest are commented in `.golangci.yml`
+      with the reason each is parked. Four gosec rules are excluded (G104 duplicate of errcheck, G115, G304, G404)
+      with a reason each. `govulncheck` is clean after bumping `github.com/nwaples/rardecode/v2` v2.1.0 → v2.4.6
+      (GO-2025-4020, unreachable but worth closing). The build itself was broken on Go 1.27.4: `unix.Fdatasync`
+      does not exist on darwin, so the audit writer now calls a `syncFile` shim (fdatasync on Linux, fsync elsewhere).
 - [ ] **Runtime reload latency**: p99 27–44 ms idle / 56 ms loaded vs the 50 ms target. Profile the reload path,
       report it in `EVAL_REPORT.md`; do not hide the loaded number.
 - [ ] **Container latency** at `--cpus 4 --memory 8g`: measure and publish (p50/p95/p99 at 256/512/2048 tokens).
-- [ ] Small fixes: `internal/decide/explain.go` hard-codes “Acme” (read from policy); add `internal/quarantine`
+- [ ] Small fixes: `internal/decide/explain.go` hard-codes "Acme" (read from policy); add `internal/quarantine`
       tests; fix `bench_summary.py` header naming bge for every candidate; warn at startup when decide tables are
       missing.
+      Done: explain.go reads `PolicyFacts.OrgName` (landed in `da80336`); `internal/quarantine` gained the
+      close/error/non-regular-entry tests; decide-table loading now logs at WARN when the path is unset or the file
+      is missing (`internal/analysis`, covered by `tables_test.go`). Still open: `bench_summary.py` header naming.
 
 ## ML — “bettering ML” (the biggest quality lever)
 
