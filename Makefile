@@ -7,7 +7,7 @@ ZT_BENCH_MODELS ?= models
 ZT_BENCH_ARTEFACTS ?= deploy/artefacts/detect
 BENCH_STACK = --models-dir $(ZT_BENCH_MODELS) --ort-lib-dir $(ZT_BENCH_MODELS)/lib --artefacts-dir $(ZT_BENCH_ARTEFACTS)
 
-.PHONY: all fmt fmt-check vet test race lint vuln arch check tools docker-smoke suites bench bench-public bench-ablate bench-perf bench-benign-real gates docker-broker
+.PHONY: all fmt fmt-check vet test race lint vuln arch check tools docker-smoke suites bench bench-public bench-ablate bench-perf bench-benign-real gates docker-broker tm-counts
 
 all: check
 
@@ -44,6 +44,8 @@ check:
 	@unformatted="$$(gofmt -l $(GOFILES))"; if [ -n "$$unformatted" ]; then echo "not gofmt'd:"; echo "$$unformatted"; exit 1; fi
 	$(GO) vet ./...
 	$(GO) test -race ./...
+	python3 -B scripts/tm_counts.py --selftest
+	python3 -B scripts/tm_counts.py --check
 
 docker-smoke:
 	docker build -f deploy/Dockerfile.broker -t zt-broker:dev .
@@ -77,6 +79,9 @@ bench-public: ## the `public` suite alone (AgentDojo + InjecAgent payloads)
 
 gates:
 	$(GO) test -v ./bench/gates/...
+
+tm-counts: ## the threat-model control counts, from techspec/THREAT_MODEL.md §3
+	python3 -B scripts/tm_counts.py
 
 bench-all: ## the whole honest benchmark with the shipped configuration, one summary (scripts/bench-all.sh)
 	sh scripts/bench-all.sh
