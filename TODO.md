@@ -63,10 +63,15 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       the share is computed, are the fixes. Measure on `heldout2` and `benign-real` before changing a threshold.
 
 ### Fail-closed and fairness
-- [ ] **TM-07 P4 / TM-32 P1–P2 — classifier timeout policy and fair queueing.** A classifier timeout currently keeps
-      the deterministic verdict + MONITOR + untrusted scope instead of withholding an untrusted result. Decide the
-      policy per tool (`PROXY D14`), then implement a small per-agent fair queue for the ML stage (max 8 in flight
-      per agent) so one agent cannot starve the classifier. Add a starvation test.
+- [x] **TM-07 P4 / TM-32 P1–P2 — classifier timeout policy and fair queueing.** Done 2026-12-01. The timeout
+      policy is explicit and per tool effect (`internal/gateway/call.go`): on a result feeding a
+      write/external/admin tool, a classifier timeout withholds the untrusted result (`availability.ml_timeout` +
+      quarantine); reads keep the deterministic verdict + MONITOR + untrusted scope. Per-agent fair queue
+      (`internal/detect/mlqueue.go`): max 8 in-flight classifier evaluations per agent, bounded agent map, over
+      the cap is an ML timeout, never a wait. Tests: `TestStarvedAgentStillCompletesInsideBudget`,
+      `TestFloodOverCapIsAnMLTimeout`, `TestMLQueueMapIsBounded`, `TestMLTimeoutWithholdsResultForWriteEffect`,
+      `TestMLTimeoutWithholdsResultForExternalEffect`, `TestMLTimeoutKeepsReadResultWithMonitor`,
+      `TestFairQueueRefusalWithholdsForWrite` (`internal/detect/mlqueue_test.go`, `internal/gateway/mltimeout_test.go`).
 - [x] **TM-33 P1 — cap and TTL the downstream session map** (`sessions` in `internal/gateway/gateway.go`):
       1,024 total / 16 per principal / 30 min idle, matching `PROXY D15`. `internal/gateway/sessions.go`,
       `TestSessionTableCapsAndTTL`, `TestInitializeSpamCannotGrowSessionMap`.
@@ -97,10 +102,17 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       `TestCompletionValuesScanned`, `TestMRTRInputResponsesScanned`, `TestNonToolPayloadExtraction`.
 
 ### Identity, transport, protocol
-- [ ] **TM-21 S2 / TM-24 P1 — per-agent HTTP upstream isolation; rewrite progress tokens.** Progress tokens are done:
-      they are rewritten to broker-unique values and mapped back (`rewriteProgressToken`,
-      `TestProgressTokenRewrittenUpstream`). Still open: the demo compose uses one shared HTTP upstream/credential for
-      all agents. Either run one upstream client per principal or document and bound the shared-credential risk.
+- [x] **TM-21 S2 / TM-24 P1 — per-agent HTTP upstream isolation; rewrite progress tokens.** Done 2026-12-01.
+      Progress tokens are rewritten to broker-unique values and mapped back (`rewriteProgressToken`,
+      `TestProgressTokenRewrittenUpstream`). Upstream isolation: one HTTP client (connection pool, circuit
+      breaker, credential) per principal, `internal/upstream/multi.go`, bounded at 256 with 10-minute idle
+      eviction; per-agent credentials at `ZT_UPSTREAM_TOKEN_DIR/<agentID>.token` fall back to the shared
+      `ZT_UPSTREAM_TOKEN_PATH`, an unreadable per-agent file fails the request closed. Tests:
+      `TestMultiClientIsolationSessionAndCredential` (A's session ID/credential never used for B),
+      `TestMultiClientPerAgentCredential`, `TestMultiClientSharedModeWithoutTokenDir`,
+      `TestMultiClientFallsBackToSharedToken`, `TestMultiClientUnreadablePerAgentTokenFailsClosed`
+      (`internal/upstream/multi_test.go`). Remaining risk, documented in THREAT_MODEL TM-21: with no per-agent
+      credential, the shared broker credential means the upstream sees one identity.
 - [x] **TM-27 P1 — validate `Mcp-Param-*` against the body and pinned schema.** Done:
       `internal/gateway/paramheaders.go` (`checkParamHeaders`, `headerParamPaths`); an unannotated, mismatched,
       null-valued or omitted required header is refused with 400 + `-32020` and audited `param_header_mismatch`.
@@ -117,8 +129,13 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       split-view evidence end to end.
 - [x] **TM-36 P1 — fill `quarantine_sha256`** in the audit record when a result is quarantined
       (`internal/gateway/call.go` + `internal/audit/record.go`). `TestQuarantineSHA256InAuditRecord`.
-- [ ] **TM-40 P1/S1 — training splits by source family, not text hash; record model/embedder by hash in audit.**
-      Only two whole sources are held out today. Add the digests to `internal/gateway.Deps.Artefacts`.
+- [x] **TM-40 S1 — record model/embedder/decide-table digests by SHA-256 in audit.** Done 2026-12-01. Every audit
+      record's `artefact_digests` carries the SHA-256 of the classifier weights, the embedder
+      `model.safetensors` and the decide tables file, computed once at startup (`internal/analysis/analysis.go`,
+      `fileDigest`); the human-readable name moves to `classifier_label` / `embedder_label`. JCS canonical form
+      and the OCSF projection stay valid (`TestDigestsReachEveryAuditRecord`, `TestBuildRecordsModelDigests` in
+      `internal/analysis/digests_test.go`). Still open on the TM-40 P1 half: training splits by source family
+      (only two whole sources are held out today).
 - [x] **TM-41 S2 — check key file modes** at startup (audit key, policy pubkey, TLS key): refuse group/world-readable.
       Done: `internal/config/keymode.go` (`CheckKeyModes`), called from `cmd/broker/main.go` before any key loads.
       `ZT_TLS_CERT_PATH` / `ZT_TLS_KEY_PATH` also exist now, and their pairing is validated.

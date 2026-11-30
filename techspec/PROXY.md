@@ -54,12 +54,12 @@ Trust boundaries: (1) agent → broker: nothing is trusted until the token verif
 - Listener: `ZT_LISTEN_ADDR` (default `0.0.0.0:8080`, because the sandbox reaches us over the container network).
 
 **Upstream HTTP request rules (F-07, F-14):**
-- The broker builds a **fresh** upstream request; client headers are never copied. It synthesises `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` (from the pinned `x-mcp-header` annotations, base64 sentinel where required), `Accept`, `Content-Type`, `Mcp-Session-Id` (stateful only) and its own credential from `ZT_UPSTREAM_TOKEN_PATH`, all derived from the re-encoded body. This also makes stdio-downstream → HTTP-upstream work.
+- The broker builds a **fresh** upstream request; client headers are never copied. It synthesises `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name`, `Mcp-Param-*` (from the pinned `x-mcp-header` annotations, base64 sentinel where required), `Accept`, `Content-Type`, `Mcp-Session-Id` (stateful only) and its own credential (the agent's own from `ZT_UPSTREAM_TOKEN_DIR` when one exists, else the shared `ZT_UPSTREAM_TOKEN_PATH`), all derived from the re-encoded body. This also makes stdio-downstream → HTTP-upstream work.
 - Redirects are never followed (`CheckRedirect` returns `http.ErrUseLastResponse`) on the upstream and approver clients; `ZT_UPSTREAM_URL` and `ZT_APPROVER_URL` must be `http`/`https`.
 
 **Upstream stdio rules (F-14):**
 - `ZT_UPSTREAM_CMD` is a JSON array (argv), executed without a shell. The child gets a **minimal environment**: `PATH`, `HOME=/tmp`, and only variables named in `ZT_UPSTREAM_ENV_PASSTHROUGH`; no `ZT_*` variable is ever inherited.
-- **Isolation per agent:** an upstream session is never shared between two agents. HTTP: each agent's stateful session is its own `initialize`. stdio: one child per `(principal, session)` in the stateful era (max 4 per principal), one child per principal in the stateless era; idle children stop after 10 minutes.
+- **Isolation per agent:** an upstream session is never shared between two agents. HTTP: one client (connection pool, breaker, credential) per principal (`internal/upstream/multi.go`, TM-21 S2), each agent's stateful session its own `initialize`. stdio: one child per `(principal, session)` in the stateful era (max 4 per principal), one child per principal in the stateless era; idle children stop after 10 minutes.
 - Shutdown of a child follows the spec: close stdin → wait 3 s → `SIGTERM` → wait 2 s → `SIGKILL`. `stderr` is drained continuously into the broker log (prefixed, capped at 64 KiB/s).
 - Framing errors (F-review missing decision 3): an invalid or over-8-MiB line from the **upstream** fails that child's in-flight calls (`isError` result to the agent), is audited `upstream_protocol_error`, and the child is restarted with exponential backoff (1 s → 30 s). An invalid line from a **downstream** stdio client gets `-32700 Parse error` (no `id`) and reading continues at the next newline without buffering past 8 MiB.
 
@@ -205,18 +205,21 @@ Fail modes use the tool's policy facts: `effect`, `trust_source`, and the **reso
 |---|---|---|
 | Identity, policy, protocol, audit, deterministic detector | closed | closed |
 | ML request detector timeout/error | n/a: no ML runs on the request path ([DETECT §5.3](DETECT.md)) | n/a |
-| Response classifier timeout (its 700 ms budget, D12) or error | **degrade**: the deterministic verdict stands, MONITOR floor, untrusted-content flag raised (raises later egress), `availability.detector_timeout` audited | **degrade** (same) |
+| Response classifier timeout (its 700 ms budget, D12), fair-queue refusal, or error | **degrade**: the deterministic verdict stands, MONITOR floor, untrusted-content flag raised (raises later egress), `availability.detector_timeout` audited | **withhold**: the result is quarantined and refused (`availability.ml_timeout`) — content the ML layer could not score must not drive a write, an external send or an admin change |
 | Response scan as a whole exceeds its budget (deterministic detectors unfinished) | **withhold** | **withhold** |
 | Upstream unreachable / breaker open | `isError` result | `isError` result |
 | Policy reload fails validation | keep last good snapshot | same |
 
-**Revised 2026-11-30 (measured):** response ML failures used to withhold results from untrusted sources (F-04: an attacker could force timeouts to skip the classifier). On the B8 suite the classifier prevented no attack the deterministic and action-stage layers did not already stop (attack success 0.75% with and without it), while fail-closed timeouts on 20-entry SIEM results caused 6 of 19 false blocks. Forcing a timeout now removes only the classifier layer; the untrusted flag still raises every later egress call.
+**Revised 2026-12-01 (per-effect, TM-07 P4/TM-32 P2):** the right-hand column now **withholds** instead of degrading. A result that will feed a `write`/`external`/`admin` effect and that the classifier could not score (timeout, error, or a fair-queue refusal) is quarantined and refused; availability must not win where the content can trigger an action. Reads keep the measured degrade below: forcing a timeout on a read removes only the classifier layer (attack success 0.75% with and without it on the B8 suite), while withholding every large benign read under load caused 6 of 19 false blocks. The untrusted flag still raises every later egress call.
+
+**Earlier note (2026-11-30, background for the read path):** response ML failures used to withhold results from untrusted sources (F-04: an attacker could force timeouts to skip the classifier). On the B8 suite the classifier prevented no attack the deterministic and action-stage layers did not already stop, while fail-closed timeouts on 20-entry SIEM results caused 6 of 19 false blocks. Forcing a timeout removes only the classifier layer; the untrusted flag still raises every later egress call.
 
 Any source marked `untrusted` (email, web, tickets, uploads) is in the right-hand column for response scanning: indirect injection lives there, so availability must not win.
 
 ### D15. Concurrency and resource limits (F-04, F-17)
 - One goroutine per request. Admission semaphore: 256 regular RPCs in flight; per-agent cap 32; subscriptions counted separately (D12). Overflow is refused at once with `429` + `Retry-After: 1` and JSON-RPC `-33004` whose `error.data` is `{"retryable":true,"retry_after_ms":1000}`, so a client retries instead of treating the cap as a refusal (`jsonrpc.RetryableError`); a full session table answers the same way.
-- **Deterministic detectors run inline** on the request goroutine (≈ 1–5 ms, never queued behind ML). **ML pool:** 2 workers ([DETECT §10](DETECT.md)), per-agent fair queueing with at most 8 queued ML jobs per agent and 64 total; a full queue counts as an ML timeout (D14).
+- **Deterministic detectors run inline** on the request goroutine (≈ 1–5 ms, never queued behind ML). **ML pool:** 2 workers ([DETECT §10](DETECT.md)), per-agent fair queueing with at most 8 in-flight classifier evaluations per agent (`internal/detect/mlqueue.go`, TM-32 P1) and a bounded agent map (4,096 entries, idle-evicted); a call over the cap counts as an ML timeout (D14) and never waits, so a flood cannot queue behind the 700 ms budget. Offline tooling (bench, trainer) bypasses the gate with an empty agent ID.
+- **Per-agent upstream isolation (TM-21 S2):** one HTTP client per principal — its own connection pool, circuit breaker and credential (`internal/upstream/multi.go`), bounded at 256 clients with 10-minute idle eviction; a full map falls back to a throwaway client rather than denying an agent. Credentials come from `ZT_UPSTREAM_TOKEN_DIR/<agentID>.token` when present, else the shared `ZT_UPSTREAM_TOKEN_PATH`; an unreadable per-agent credential fails the request closed.
 - **Upstream HTTP:** one shared `http.Transport` (`MaxIdleConnsPerHost=64`, `IdleConnTimeout=90s`); the upstream context bounds the whole round trip including streamed bodies. **Circuit breaker** (`sony/gobreaker` v2) counts only transport failures and HTTP 502/503/504 (never 4xx, JSON-RPC errors, `isError` results or client cancellations); opens after 5 consecutive failures, half-open after 10 s.
 - **Limits:** request body 1 MiB; upstream response 8 MiB per event **and 8 MiB cumulative** per regular RPC (over → withhold); stdio line 8 MiB; JSON depth 64.
 - **Session table:** 1,024 entries total, 16 per principal, 30-minute idle TTL; an idle sweep runs before a new entry is refused. A second `initialize` carrying a live `Mcp-Session-Id` is rejected (`-32600`), an over-cap handshake gets `429` with `-33004` and is audited `session_refused`. The admission limiter drops an idle per-agent entry on release, so invented agent IDs cannot grow its map past 4,096 entries.
@@ -232,7 +235,8 @@ Any source marked `untrusted` (email, web, tickets, uploads) is in the right-han
 | `ZT_TLS_CERT_PATH`, `ZT_TLS_KEY_PATH` | unset (plaintext) | serve the MCP endpoint over TLS; set both or neither. The key must be owner-only: `internal/config` refuses startup on a group- or world-readable key (TM-41 S2) |
 | `ZT_UPSTREAM_URL` / `ZT_UPSTREAM_CMD` | — (exactly one) | tool server; CMD is a JSON argv array |
 | `ZT_UPSTREAM_ENV_PASSTHROUGH` | empty | env names passed to a stdio upstream |
-| `ZT_UPSTREAM_TOKEN_PATH` | none | broker's own upstream credential |
+| `ZT_UPSTREAM_TOKEN_PATH` | none | broker's own upstream credential (shared fallback) |
+| `ZT_UPSTREAM_TOKEN_DIR` | none | per-agent upstream credentials as `<agentID>.token` in this directory; a missing file falls back to `ZT_UPSTREAM_TOKEN_PATH` (TM-21 S2) |
 | `ZT_TOKEN_SOURCE` | `bearer` | token source seam |
 | `ZT_TOKEN_ISSUER`, `ZT_TOKEN_AUDIENCE`, `ZT_JWKS_PATH` | — (required) | identity |
 | `ZT_TOKEN_TYP`, `ZT_TOKEN_MAX_TTL`, `ZT_TOKEN_REPLAY_MODE` | `at+jwt`, `1h`, `allow_reuse` | identity hardening |
