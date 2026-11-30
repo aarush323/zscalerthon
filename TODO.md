@@ -34,9 +34,9 @@ work, **★** = “goated” / high-demo-value but optional.
       place. The pinned SHA is still the `PENDING: <commit-sha>` placeholder and is filled at submission, after the
       final commit.
 
-## P1 — close the 19 partial controls
+## P1 — close the 13 partial controls
 
-All are enumerated in `techspec/THREAT_MODEL.md` “Partial (19)”. Grouped by code area. Six were closed on
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (13)”. Grouped by code area. Six were closed on
 2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
 filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root) and TM-41 S2 (key-file modes).
 
@@ -72,17 +72,32 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
 - [ ] **TM-25 P1 — signed-pin re-approval without restart; enforce `pin_sha256` / `require_signed_pins`; cross-server
       collision handling.** A changed tool currently stays blocked until restart. Reload a signed policy bundle to
       re-approve, and test a two-upstream name collision. This is the biggest remaining integrity gap.
-- [ ] **TM-10 P1/S1 / TM-29 P1/S1 — fail closed on upstream-message detector errors; strip `_meta.logLevel`;
+- [x] **TM-10 P1/S1 / TM-29 P1/S1 — fail closed on upstream-message detector errors; strip `_meta.logLevel`;
       monotonically increasing progress tokens; 20/s rate limit; deny upstream `sampling`/`roots`/URL elicitation
-      with `url_elicitation_denied`.** `internal/gateway/lifecycle.go`, `internal/mcp/capabilities.go`.
-- [ ] **TM-15 P1 — scan `prompts/get` arguments, allowed `completion/complete` values, and MRTR `inputResponses`.**
-      Same DLP + taint + injection scan as tool args; deny by default where the policy has no `allow_completion`.
+      with `url_elicitation_denied`.** Done: `internal/gateway/upstream_messages.go` (`onUpstreamMessage`,
+      `scanUpstreamMessage`, `relayProgress`, `denyUpstreamRequest`, `notifyBudget`, `notifyState`); a detector error
+      drops the message and audits `upstream_message_withheld`; progress uses a broker-unique token and must increase;
+      notifications are capped at 20/s per session; server requests are denied and audited.
+      `TestNotificationScannedForInjection`, `TestNotificationScannedForDLP`,
+      `TestNotificationDetectorErrorFailsClosed`, `TestProgressMonotonicPerToken`, `TestProgressTokenMappedBackAndUnknownDropped`,
+      `TestUpstreamNotificationRateLimit`, `TestLogLevelStrippedUnlessAllowed`, `TestUpstreamSamplingAndRootsDenied`,
+      `TestURLElicitationDenied`, `TestFormElicitationWithURLDenied`, `TestNotifyBudgetIsBounded`.
+- [x] **TM-15 P1 — scan `prompts/get` arguments, allowed `completion/complete` values, and MRTR `inputResponses`.**
+      Done: `internal/gateway/nontool.go` (`nonToolPayload`, `guardNonToolContent`, `guardInputResponses`) with the same
+      DLP + taint + injection scan as tool args, refuse-on-Hard/flow and fail closed; `completion/complete` stays
+      denied without `allow_completion`. `TestPromptsGetArgumentsScanned`, `TestCompletionDeniedWithoutPolicy`,
+      `TestCompletionValuesScanned`, `TestMRTRInputResponsesScanned`, `TestNonToolPayloadExtraction`.
 
 ### Identity, transport, protocol
-- [ ] **TM-21 S2 / TM-24 P1 — per-agent HTTP upstream isolation; rewrite progress tokens.** The demo compose uses one
-      shared HTTP upstream/credential for all agents. Either run one upstream client per principal or document and
-      bound the shared-credential risk; rewrite progress tokens to broker-unique values.
-- [ ] **TM-27 P1 — validate `Mcp-Param-*` against the body and pinned schema** (currently only de-duplicated).
+- [ ] **TM-21 S2 / TM-24 P1 — per-agent HTTP upstream isolation; rewrite progress tokens.** Progress tokens are done:
+      they are rewritten to broker-unique values and mapped back (`rewriteProgressToken`,
+      `TestProgressTokenRewrittenUpstream`). Still open: the demo compose uses one shared HTTP upstream/credential for
+      all agents. Either run one upstream client per principal or document and bound the shared-credential risk.
+- [x] **TM-27 P1 — validate `Mcp-Param-*` against the body and pinned schema.** Done:
+      `internal/gateway/paramheaders.go` (`checkParamHeaders`, `headerParamPaths`); an unannotated, mismatched,
+      null-valued or omitted required header is refused with 400 + `-32020` and audited `param_header_mismatch`.
+      `TestParamHeaderMismatchRefused`, `TestParamHeaderMatchAccepted`, `TestParamHeaderNullArgument`,
+      `TestParamHeaderEqualsUnit`.
 - [x] **TM-28 P1 — reject `params.task`** instead of forwarding it to an upstream told the client has no `tasks`.
       `hasTaskParam` in `internal/gateway/protocol.go`, `TestTaskParamRejected`.
 
@@ -107,7 +122,8 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       (`TestSessionPrincipalMismatch`).
 - [ ] Client-disconnect and disk-full audit paths (TM-35): pre-dispatch ack, `context.WithoutCancel`, `/readyz` 503.
 - [x] `abuse.rate` (TM-18): per-minute/per-burst limits (`TestAbuseRateLimits`).
-- [ ] Notification scanning (TM-10): progress/log/elicitation with injection + DLP.
+- [x] Notification scanning (TM-10): progress/log/elicitation with injection + DLP
+      (`TestNotificationScannedForInjection`, `TestNotificationScannedForDLP`, `TestFormElicitationWithURLDenied`).
 
 ### New-code hardening (from this pass)
 - [ ] Fuzz/pin `schemaBounded`: deep nesting, remote `$ref`, `$ref` with non-string value, 64 KiB boundary,
@@ -118,7 +134,10 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       record still verifies and OCSF export is unchanged.
 - [x] Limiter fairness: no slot leak on panic/refusal, per-agent map bounded for invented agent IDs
       (`TestLimiterRefusalLeaksNoSlot`, `TestLimiterSlotIsNotLeakedByPanic`, `TestLimiterPerAgentMapIsBounded`).
-- [ ] `-33004` is retryable on the client side (documented in PROXY D15; no client-side test).
+- [x] `-33004` is retryable on the client side: `jsonrpc.RetryableError` puts `{"retryable":true,"retry_after_ms":…}`
+      in `error.data`, the HTTP refusal carries `Retry-After`, and both the limiter overflow and a full session table
+      use it (`internal/gateway/protocol.go` `busyError`). `TestLimiterOverflowIsRetryable`,
+      `TestSessionTableFullIsRetryable`, `TestRetryableErrorUnit`.
 - [ ] Redacting logger: verify `WithGroup`, `LogValuer`, `[]byte`, and a secret split across attributes.
 
 ## P1 — CI and engineering hygiene

@@ -41,7 +41,9 @@ type call struct {
 	verdict core.Verdict
 	signals []core.Signal
 	stepUp  *core.StepUpRecord
-	quarSHA string // SHA-256 of the quarantined original, filled when the result is quarantined (TM-36 P1)
+	quarSHA string       // SHA-256 of the quarantined original, filled when the result is quarantined (TM-36 P1)
+	out     Responder    // where request-scoped notifications go
+	notify  *notifyState // upstream-message state of this call (TM-10, TM-29)
 }
 
 // toolsCall runs PROXY D8 stages 4–11 for one tools/call.
@@ -64,7 +66,7 @@ func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
 	}
 	release, ok := g.limits.acquire(rc.principal.AgentID)
 	if !ok {
-		g.protocolError(ctx, rc, out, jsonrpc.CodeServerBusy, "too many tool calls in flight; retry shortly", 429)
+		g.busyError(ctx, rc, out, "too many tool calls in flight; retry shortly")
 		return
 	}
 	defer release()
@@ -80,11 +82,35 @@ func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
 	c.allow = rc.agent.AllowTools[c.p.Name]
 	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Tool: c.tool, ToolNames: g.pins.Names(), Session: sv, Now: g.d.Now()}
 
+	// Stage 4: Mcp-Param-* headers must agree with the body and the pinned x-mcp-header annotations (PROXY D8,
+	// THREAT_MODEL TM-27).
+	if !g.enforceParamHeaders(ctx, rc, out) {
+		return
+	}
 	if !g.decideRequest(ctx, c, sv) {
 		g.finishRefused(ctx, c, out)
 		return
 	}
+	// The client's answer to an upstream MRTR request is request data and is scanned like the tool's arguments
+	// (PROXY D5b, THREAT_MODEL TM-15). It runs after the policy has resolved the call's facts, so the refusal is
+	// audited with the real effect and class.
+	if !g.guardInputResponses(ctx, c, out) {
+		return
+	}
 	g.forwardCall(ctx, c, out, sv)
+}
+
+// rewriteProgressTokens gives the upstream a broker-unique `_meta.progressToken` and keeps the client's (PROXY D6,
+// THREAT_MODEL TM-24 P1). The mapping is per request, so one call cannot spoof another's progress.
+func (g *Gateway) rewriteProgressTokens(rc *reqCtx, m *jsonrpc.Message) *jsonrpc.Message {
+	if m.Params == nil {
+		return m
+	}
+	p := g.rewriteProgressToken(rc, m.Params)
+	if p == nil || string(p) == string(m.Params) {
+		return m
+	}
+	return withParams(m, p)
 }
 
 // decideRequest runs integrity, detectors, policy and the decision engine; false means the call is refused.
@@ -237,15 +263,20 @@ func (g *Gateway) forwardCall(ctx context.Context, c *call, out Responder, sv co
 			return
 		}
 	}
-	fwd := rc.msg
+	fwd := g.rewriteProgressTokens(rc, rc.msg)
 	if rc.era.Stateless {
-		fwd = withParams(rc.msg, stripClientCaps(rc.msg.Params))
+		fwd = withParams(fwd, stripClientCaps(fwd.Params))
 	}
+	if c.notify == nil {
+		c.notify = newNotifyState()
+		c.out = out
+	}
+	defer c.notify.close()
 	uctx, cancel := context.WithDeadline(ctx, rc.start.Add(g.d.CallTimeout-upstreamReserve))
 	defer cancel()
 	t0 := g.d.Now()
 	uctx, sp := g.stage(uctx, rc, "upstream")
-	resp, err := g.forward(uctx, rc, fwd, func(n *jsonrpc.Message) error { return out.Notify(ctx, g.scanNotification(ctx, c, n)) })
+	resp, err := g.forward(uctx, rc, fwd, func(n *jsonrpc.Message) error { return g.onUpstreamMessage(ctx, c, n) })
 	if err != nil {
 		sp.SetStatus(codes.Error, "upstream failed")
 	}

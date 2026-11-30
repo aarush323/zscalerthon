@@ -5,6 +5,7 @@ import (
 	"encoding/json/jsontext"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/jsonrpc"
@@ -129,6 +130,21 @@ func (g *Gateway) protocolError(ctx context.Context, rc *reqCtx, out Responder, 
 		status = 200
 	}
 	_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(code, msg)), status, nil)
+	return false
+}
+
+// busyError refuses a request that hit a capacity cap (-33004) with the retryable marker and Retry-After, so a
+// conforming client retries instead of treating the cap as a refusal of the call (PROXY D15, THREAT_MODEL TM-31).
+func (g *Gateway) busyError(ctx context.Context, rc *reqCtx, out Responder, msg string) bool {
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "capacity_refused", MCPMethod: rc.msg.Method,
+		Verdict: &core.Verdict{Outcome: core.Block, Operator: core.OperatorExplanation{Summary: msg}}})
+	status := 200
+	headers := map[string]string(nil)
+	if rc.in.HTTP {
+		status = 429
+		headers = map[string]string{"Retry-After": "1"}
+	}
+	_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.RetryableError(jsonrpc.CodeServerBusy, msg, time.Second)), status, headers)
 	return false
 }
 

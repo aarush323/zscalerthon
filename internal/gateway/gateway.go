@@ -98,16 +98,17 @@ type Deps struct {
 
 // Gateway runs the pipeline. Safe for concurrent use.
 type Gateway struct {
-	d        Deps
-	pins     *PinSet
-	schemas  *schemaCache  // compiled input/output schemas of pinned tools (THREAT_MODEL TM-18, TM-05)
-	limits   *limiter      // tool calls in flight, globally and per agent (THREAT_MODEL TM-31)
-	flagged  flaggedSet    // destinations named in poisoned tool definitions and server instructions (all scopes)
-	sessions *sessionTable // downstream session key -> sessionInfo, capped and idle-expiring (stateful era)
-	counter  atomic.Uint64
-	inflight sync.Map // upstream request id string -> context.CancelFunc
-	byClient sync.Map // stream/session + client id -> upstream id string (for notifications/cancelled)
-	tracing  bool     // Deps.Tracer is set
+	d          Deps
+	pins       *PinSet
+	schemas    *schemaCache  // compiled input/output schemas of pinned tools (THREAT_MODEL TM-18, TM-05)
+	limits     *limiter      // tool calls in flight, globally and per agent (THREAT_MODEL TM-31)
+	flagged    flaggedSet    // destinations named in poisoned tool definitions and server instructions (all scopes)
+	sessions   *sessionTable // downstream session key -> sessionInfo, capped and idle-expiring (stateful era)
+	notifyRate *notifyBudget // upstream notifications per session, 20/s (THREAT_MODEL TM-10 S1)
+	counter    atomic.Uint64
+	inflight   sync.Map // upstream request id string -> context.CancelFunc
+	byClient   sync.Map // stream/session + client id -> upstream id string (for notifications/cancelled)
+	tracing    bool     // Deps.Tracer is set
 }
 
 type sessionInfo struct {
@@ -132,7 +133,8 @@ func New(d Deps) *Gateway {
 		d.Metrics = nopObserver{}
 	}
 	return &Gateway{d: d, pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(d.MaxInflight, d.MaxInflightPerAgent),
-		sessions: newSessionTable(d.Now, d.MaxSessions, d.MaxSessionsPerPrincipal, d.SessionIdleTTL), tracing: d.Tracer != nil}
+		sessions: newSessionTable(d.Now, d.MaxSessions, d.MaxSessionsPerPrincipal, d.SessionIdleTTL), notifyRate: newNotifyBudget(d.Now),
+		tracing: d.Tracer != nil}
 }
 
 // Ready reports whether the gateway can serve (PROXY D17); the admin server calls it.
@@ -161,11 +163,12 @@ type reqCtx struct {
 	decision  string
 	start     time.Time
 	stages    core.StageTimings
-	span      trace.Span // the tools/call span; noSpan when not traced
-	traced    bool       // span is a broker span (tracing on, tools/call)
-	traceID   string     // for the audit record: the trace this request belongs to, "" if none
-	spanID    string     // for the audit record: the broker's span, "" if none
-	toolLabel string     // bounded tool name for metrics and spans: catalogued name or "_unknown"
+	progress  *progressRewrite // progress-token mapping of this call (TM-10 S1, TM-24 P1)
+	span      trace.Span       // the tools/call span; noSpan when not traced
+	traced    bool             // span is a broker span (tracing on, tools/call)
+	traceID   string           // for the audit record: the trace this request belongs to, "" if none
+	spanID    string           // for the audit record: the broker's span, "" if none
+	toolLabel string           // bounded tool name for metrics and spans: catalogued name or "_unknown"
 }
 
 // Handle is the entry point for transports (Handler).

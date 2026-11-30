@@ -6,7 +6,6 @@ import (
 	"errors"
 
 	"github.com/aarush323/zscalerthon/internal/core"
-	"github.com/aarush323/zscalerthon/internal/decide"
 	"github.com/aarush323/zscalerthon/internal/detect"
 	"github.com/aarush323/zscalerthon/internal/jsonrpc"
 	"github.com/aarush323/zscalerthon/internal/mcp"
@@ -82,11 +81,12 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 					_ = g.d.Upstream.CloseSession(context.WithoutCancel(ctx), rc.principal, resp.SessionID)
 				}
 				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "session_refused"})
-				code, status := jsonrpc.CodeServerBusy, 429
-				if !errors.Is(err, errSessionTableFull) && !errors.Is(err, errSessionCapAgent) {
-					code, status = jsonrpc.CodeInvalidRequest, 400
+				if errors.Is(err, errSessionTableFull) || errors.Is(err, errSessionCapAgent) {
+					// A full table is temporary: the client may retry once an idle session is evicted.
+					g.busyError(ctx, rc, out, err.Error())
+				} else {
+					g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidRequest, err.Error(), 400)
 				}
-				_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(code, err.Error())), status, nil)
 				return
 			}
 		}
@@ -142,7 +142,20 @@ func (g *Gateway) nonToolRead(ctx context.Context, rc *reqCtx, out Responder) {
 		facts: core.ToolFacts{Tool: name, Effect: core.EffectRead, Class: class, SourceType: core.ChannelFile, TrustSource: core.Untrusted}}
 	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Facts: c.facts, ToolNames: g.pins.Names(), Session: g.sessionView(rc.principal.Scope), Now: g.d.Now()}
 	c.verdict = core.Verdict{Outcome: core.Allow}
-	resp, err := g.forward(ctx, rc, rc.msg, nil)
+	// The arguments, completion values and MRTR answers of a non-tool request are request data and get the same
+	// DLP + taint + injection scan as tool arguments (PROXY D8c, THREAT_MODEL TM-15).
+	if !g.guardNonToolContent(ctx, rc, out, c.facts, nonToolPayload(rc.msg.Method, rc.msg.Params)) {
+		return
+	}
+	if !g.guardInputResponses(ctx, c, out) {
+		return
+	}
+	fwd := g.rewriteProgressTokens(rc, rc.msg)
+	if c.notify == nil {
+		c.notify, c.out = newNotifyState(), out
+	}
+	defer c.notify.close()
+	resp, err := g.forward(ctx, rc, fwd, func(n *jsonrpc.Message) error { return g.onUpstreamMessage(ctx, c, n) })
 	if err != nil {
 		g.upstreamFailed(ctx, c, out, err)
 		return
@@ -154,9 +167,7 @@ func (g *Gateway) nonToolRead(ctx context.Context, rc *reqCtx, out Responder) {
 	result, rv, ok := g.scanResult(ctx, c, resp.Msg.Result)
 	g.completeCall(ctx, c, rv, result, core.OutcomeExecuted, false)
 	if !ok {
-		e := jsonrpc.NewError(jsonrpc.CodeRefused, rv.Agent.Reason)
-		e.Data = marshal(verdictMeta(rv, rc.decision))
-		_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, e), 200, nil)
+		g.refuseVerdict(ctx, rc, out, rv)
 		return
 	}
 	_ = out.Reply(jsonrpc.Response(rc.msg.ID, result), 200, nil)
@@ -177,7 +188,12 @@ func resourceClass(snap *policy.Snapshot, uri string) core.Class {
 func (g *Gateway) refuseNonTool(ctx context.Context, rc *reqCtx, out Responder, reason string) {
 	v := core.Verdict{Outcome: core.Block, Agent: core.AgentExplanation{Code: "policy", Reason: reason, Hint: "Use resources your role is allowed to read."}}
 	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindCallRefused, Verdict: &v, Outcome: core.OutcomeRefused})
-	e := jsonrpc.NewError(jsonrpc.CodeRefused, reason)
+	g.refuseVerdict(ctx, rc, out, v)
+}
+
+// refuseVerdict writes the non-tool refusal (PROXY D9): a JSON-RPC -33003 with the verdict object in error.data.
+func (g *Gateway) refuseVerdict(ctx context.Context, rc *reqCtx, out Responder, v core.Verdict) {
+	e := jsonrpc.NewError(jsonrpc.CodeRefused, v.Agent.Reason)
 	e.Data = marshal(verdictMeta(v, rc.decision))
 	_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, e), 200, nil)
 }
@@ -205,28 +221,4 @@ func (g *Gateway) passthrough(ctx context.Context, rc *reqCtx, out Responder, pt
 	}
 	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "passthrough"})
 	_ = out.Reply(resp.Msg, 200, nil)
-}
-
-// scanNotification checks the free text of a request-scoped notification before relaying it (PROXY D6, D8b).
-func (g *Gateway) scanNotification(ctx context.Context, c *call, n *jsonrpc.Message) *jsonrpc.Message {
-	if n.Params == nil {
-		return n
-	}
-	res, err := g.d.Detect.Response(ctx, n.Params, c.dctx)
-	if err != nil {
-		return n
-	}
-	v := g.d.Decide.Decide(decide.Facts{Phase: decide.Response, Tool: c.facts, Signals: res.Signals, Leaves: res.Leaves, FreeTextBytes: res.FreeTextBytes})
-	if v.Action == core.ActionSanitize || v.Action == core.ActionWithhold {
-		if v.Action == core.ActionWithhold {
-			v.QuarantinePaths = nil
-			for _, l := range res.Leaves {
-				v.QuarantinePaths = append(v.QuarantinePaths, l.Path)
-			}
-		}
-		if clean, err := detect.Sanitize(n.Params, v, res.SecretValues, nil); err == nil {
-			return withParams(n, clean)
-		}
-	}
-	return n
 }

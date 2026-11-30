@@ -198,7 +198,7 @@ func newFixture(t *testing.T, tokens map[string]string) *fixture {
 			Detect: det, Decide: decide.New(decide.DefaultTables()), Now: nowFn, BrokerID: "test", CallTimeout: 5 * time.Second,
 			Log: slog.New(slog.DiscardHandler), Metrics: nopObserver{}},
 		pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(16, 4),
-		sessions: newSessionTable(nowFn, 0, 0, 0),
+		sessions: newSessionTable(nowFn, 0, 0, 0), notifyRate: newNotifyBudget(nowFn),
 	}
 	f.gw, f.pins = g, g.pins
 	return f
