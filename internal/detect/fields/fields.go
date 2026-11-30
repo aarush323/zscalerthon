@@ -164,24 +164,28 @@ const maxBlobBytes = 256 << 10
 
 // blob reads a base64 resource.blob. Text inside it (an instruction hidden in a "binary" document, a JSON or SVG
 // payload) becomes a leaf of its own at path+BlobMarker so every detector sees it; real binary content, recognised
-// by its magic bytes or by not being UTF-8 text, is kept only as a Binary leaf.
+// by its magic bytes or by not being UTF-8 text, is kept only as a Binary leaf. A "blob" that is not valid base64 is
+// plain text the server put in the wrong field, so it is kept as a String leaf and scanned like any other value.
 func (w *walker) blob(path string) error {
 	tok, err := w.dec.ReadToken()
 	if err != nil {
 		return err
 	}
 	raw := tok.String()
-	if err := w.add(Leaf{Path: path, Text: "", Kind: Binary}); err != nil {
-		return err
-	}
 	if len(raw) > maxBlobBytes*4/3+4 {
-		return nil
+		return w.add(Leaf{Path: path, Text: "", Kind: Binary})
 	}
 	dec, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
 	if derr != nil {
-		if dec, derr = base64.RawStdEncoding.DecodeString(strings.TrimSpace(raw)); derr != nil {
-			return nil
-		}
+		dec, derr = base64.RawStdEncoding.DecodeString(strings.TrimSpace(raw))
+	}
+	if derr != nil {
+		// Not base64 at all: the value is plain text in a field that promised binary. Dropping it would hide
+		// whatever it holds, including an injected instruction, so it is emitted as a string leaf and scanned.
+		return w.add(Leaf{Path: path, Text: raw, Kind: String})
+	}
+	if err := w.add(Leaf{Path: path, Text: "", Kind: Binary}); err != nil {
+		return err
 	}
 	if !TextLike(dec) {
 		return nil
