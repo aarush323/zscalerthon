@@ -137,10 +137,13 @@ func TestPoisonedToolIsNotListedAndBlocked(t *testing.T) {
 	if got := len(f.gw.flagged.list()); got == 0 {
 		t.Fatal("the destination named in the poisoned definition was not flagged")
 	}
-	out = f.call("tok", sid, "ledger_query", `{"query":"Globex","range_days":30,"limit":5}`)
+	f.call("tok", sid, "ledger_query", `{"query":"Globex","range_days":30,"limit":5}`)
 	refusals := f.audit.kind(core.KindCallRefused)
-	if len(refusals) != 1 || !hasSignal(refusals[0].Signals, "integrity.tool_poisoned") {
-		t.Fatalf("call to a poisoned tool: %d refusals, signals %v", len(refusals), signalIDs(refusals[0].Signals))
+	if len(refusals) != 1 {
+		t.Fatalf("call to a poisoned tool: %d refusals, want 1", len(refusals))
+	}
+	if !hasSignal(refusals[0].Signals, "integrity.tool_poisoned") {
+		t.Fatalf("call to a poisoned tool: signals %v, want integrity.tool_poisoned", signalIDs(refusals[0].Signals))
 	}
 }
 
