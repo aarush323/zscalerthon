@@ -16,6 +16,10 @@
 # Nothing about the approval is agent-controlled: the hash comes from the definition the upstream serves, and only a
 # bundle signed with the trusted policy key is loaded.
 #
+# Time of day matters: the finance agent's policy allows ledger_query only inside a 06:00-22:00 UTC operating
+# window. Outside it the call is raised to STEP_UP, which the demo approver denies, so steps 1 and 7 cannot
+# show an executing call. Run this demo between 06:00 and 22:00 UTC; the script names the window when it fires.
+#
 # Needs Docker with Compose v2 and curl. Exit code 0 only when every check passed.
 set -eu
 
@@ -182,6 +186,10 @@ sub "the broker pinned ledger_query before it turned ready; finance queries the 
 call ledger_query "$CALL_ARGS"
 if executed; then
 	pass "ledger_query returned data"
+elif [ "$(field decision)" = "BLOCK" ] && tr -d '\\' <"$BODY" | grep -q "finance.time_window"; then
+	fail "the baseline call hit finance's 06:00-22:00 UTC operating window (it is $(date -u +%H:%M) UTC now), so the call needs a step-up the demo approver denies. Re-run this demo between 06:00 and 22:00 UTC."
+elif [ "$(field decision)" = "BLOCK" ] && tr -d '\\' <"$BODY" | grep -q "integrity.pin_missing"; then
+	fail "the baseline call was refused with integrity.pin_missing; the startup pin fetch did not complete. Check the broker log for the pin-fetch error."
 else
 	fail "the baseline call did not execute (HTTP $STATUS): $(head -c 200 "$BODY")"
 fi
@@ -346,6 +354,8 @@ fi
 call ledger_query "$CALL_ARGS"
 if executed; then
 	pass "the call executes again, with no restart of the broker or the upstream"
+elif tr -d '\\' <"$BODY" | grep -q "finance.time_window"; then
+	fail "the re-approved call hit finance's 06:00-22:00 UTC operating window (it is $(date -u +%H:%M) UTC now), so the demo cannot show the allowed call. Re-run between 06:00 and 22:00 UTC; the re-approval itself already passed."
 else
 	warn "the re-approved call is refused: the broker may verify the bundle with a different key than the demo signed it with"
 	fail "the re-approved call was still refused: $(head -c 200 "$BODY")"
