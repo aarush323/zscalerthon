@@ -33,11 +33,19 @@ docker compose -f deploy/docker-compose.yml up --build
 
 All services except `edge` are attached only to `zt_internal`, a Docker network with `internal: true`. Docker gives such a network no default route, so the broker, the tool server, the approver and the SOC cannot reach the internet. Docker also does not publish ports from an internal-only network, so host access goes through `edge`, which is attached to both `zt_internal` and `zt_edge` (an ordinary bridge) and forwards:
 
-| Host address | Target |
-|---|---|
-| `127.0.0.1:8080` | `broker:8080` (MCP) |
-| `127.0.0.1:9090` | `broker:9090` (admin) |
-| `127.0.0.1:8090` | `soc:8090` (dashboard) |
+| Host address | Target | Variable | Default |
+|---|---|---|---|
+| `127.0.0.1:8080` | `broker:8080` (MCP) | `ZT_EDGE_PORT` | `8080` |
+| `127.0.0.1:9090` | `broker:9090` (admin) | `ZT_ADMIN_PORT` | `9090` |
+| `127.0.0.1:8090` | `soc:8090` (dashboard) | `ZT_SOC_PORT` | `8090` |
+
+The three host ports are the only published ports, and each reads its variable from the environment of the `docker compose` command, so a second stack can run beside one that holds the defaults:
+
+```sh
+ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 docker compose -f deploy/docker-compose.yml up -d
+```
+
+`scripts/demo.sh` and `scripts/demo-theatre.sh` export the same three variables and build their URLs from them. `demo.sh` also checks the ports first and stops with the busy port and its variable named.
 
 The alternative was to attach the broker itself to a non-internal network; that gives the broker a route out. With the relay, the only container with a route out runs socat as an unprivileged user with a read-only filesystem and no capabilities. The broker dials only `ZT_UPSTREAM_URL` and `ZT_APPROVER_URL`. The ports are bound to 127.0.0.1, so they are not reachable from other machines.
 

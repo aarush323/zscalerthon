@@ -22,6 +22,18 @@ func (r Redacted) LogValue() slog.Value {
 	return slog.StringValue(newRedactor().mask(toString(r.Value)))
 }
 
+// RedactedUnder is Redacted for a value that belongs to a named field: the key reaches the DLP rules as a path, so
+// a path-keyed rule (a bare one-time code under otp, code, pin, totp or mfa) masks it too.
+type RedactedUnder struct {
+	Key   string
+	Value any
+}
+
+// LogValue implements slog.LogValuer.
+func (r RedactedUnder) LogValue() slog.Value {
+	return slog.StringValue(newRedactor().maskUnder(r.Key, toString(r.Value)))
+}
+
 func toString(v any) string {
 	switch x := v.(type) {
 	case string:
@@ -69,6 +81,20 @@ func (r *redactor) mask(s string) string {
 	return dlp.Mask(s, r.s.Scan("$", s, nil))
 }
 
+// maskUnder is mask for a value logged under a known key: the key is passed to the DLP rules as a JSON path, so a
+// keyed rule (a bare one-time code under otp, code, pin, totp or mfa) masks the value as well.
+func (r *redactor) maskUnder(key, s string) string {
+	if r == nil || r.s == nil || s == "" {
+		return s
+	}
+	hits := r.s.Scan(key, s, nil)
+	hits = append(hits, r.s.ScanKeyed(key, s)...)
+	if len(hits) == 0 {
+		return s
+	}
+	return dlp.Mask(s, hits)
+}
+
 type handler struct {
 	next slog.Handler
 	r    *redactor
@@ -101,7 +127,7 @@ func (h *handler) attr(a slog.Attr) slog.Attr {
 	v := a.Value.Resolve()
 	switch v.Kind() {
 	case slog.KindString:
-		a.Value = slog.StringValue(h.r.mask(v.String()))
+		a.Value = slog.StringValue(h.r.maskUnder(a.Key, v.String()))
 	case slog.KindGroup:
 		g := v.Group()
 		out := make([]slog.Attr, len(g))

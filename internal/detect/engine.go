@@ -289,10 +289,19 @@ func spanText(text string, sp core.Span) string {
 }
 
 // Redact returns text with every DLP hit replaced by "[redacted]" (AUDIT D1, PROXY D17). With the DLP detector
-// disabled, or no text, it returns the input unchanged. It never returns or logs the matched value.
+// disabled, or no text, it returns the input unchanged. It never returns or logs the matched value. keyed is the
+// leaf's JSON path, when the caller knows it: a one-time code is only a finding under a key such as otp, code or pin.
 func (e *Engine) Redact(text string) string {
+	return e.RedactKeyed("$", text)
+}
+
+// RedactKeyed is Redact for a leaf at a known path, so path-keyed findings (a bare one-time code) are masked too. It
+// is the entry point the audit preview and the log handler use, and Redact delegates to it with the root path.
+func (e *Engine) RedactKeyed(path, text string) string {
 	if e.dlp == nil || text == "" {
 		return text
 	}
-	return dlp.Mask(text, e.dlp.Scan("$", text, nil))
+	hits := e.dlp.Scan(path, text, nil)
+	hits = append(hits, e.dlp.ScanKeyed(path, text)...)
+	return dlp.Mask(text, hits)
 }

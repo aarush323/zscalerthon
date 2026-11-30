@@ -99,6 +99,16 @@ make bench-all                     # whole honest benchmark, one summary
 make gates                         # benchmark gates
 ```
 
+The three host ports are `ZT_EDGE_PORT`, `ZT_ADMIN_PORT` and `ZT_SOC_PORT` (defaults 8080/9090/8090) in the compose
+file and in both demo scripts, so a second stack can run with `ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090
+ZT_SOC_PORT=18090`. `demo.sh` fails fast, naming the busy port and its variable, when one is already taken.
+
+`demo-theatre.sh` act 2 has two correct outcomes. Model-free the injected log line is sanitised out and the rest is
+relayed; with the models loaded the whole result is withheld (`BLOCK`, `withhold`). The script accepts both and says
+which fired. `demo.sh` call 1 can record `ALLOW_WITH_MONITORING` with `availability.detector_timeout` when the
+response classifier misses its 700 ms budget on a cold model; that is a MONITOR floor on an allowed call, not a
+refusal. Per-channel thresholds (TM-06) are the open fix for both.
+
 The demo still has known deployment gaps (no witness service, no read-only root FS, host-port plumbing). They are
 listed in `TODO.md` P1, and in `techspec/THREAT_MODEL.md` “Where the demo deployment differs”.
 

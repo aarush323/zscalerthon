@@ -12,7 +12,7 @@ func TestArgsPreviewTruncatesAndRedacts(t *testing.T) {
 	token := "ghp_" + strings.Repeat("a1B2c3D4e5", 3) + "f6G7h8"
 	long := strings.Repeat("a", 300)
 	args := jsontext.Value(`{"to":"cfo@acme.test","amount":1250.5,"urgent":true,"note":"` + long + `","credential":"` + token + `"}`)
-	got := argsPreview(args, func(s string) string {
+	got := argsPreview(args, func(_ string, s string) string {
 		if strings.Contains(s, "ghp_") {
 			return "[redacted]"
 		}
@@ -51,7 +51,7 @@ func TestArgsPreviewRedactsNumericLeaves(t *testing.T) {
 	}
 	// An explicit masker proves the redact hook sees numeric leaves at all, which it did not before this fix.
 	seen := map[string]bool{}
-	mask := func(s string) string {
+	mask := func(_ string, s string) string {
 		seen[s] = true
 		if s == "4111111111111111" || s == "123456" {
 			return "[redacted]"
@@ -70,10 +70,17 @@ func TestArgsPreviewRedactsNumericLeaves(t *testing.T) {
 	if got["$.amount"] != "1250.5" || got["$.urgent"] != "true" {
 		t.Fatalf("clean numeric leaves mangled: %v", got)
 	}
-	// With the real DLP engine, the card number is found and masked on its own.
-	leak := argsPreview(args, eng.Redact)
+	// With the real DLP engine, the card number is found and masked on its own, and so is the one-time code: a
+	// bare 4–8 digit value under a key named otp is a second factor, whatever JSON type it arrived as.
+	leak := argsPreview(args, eng.RedactKeyed)
 	if strings.Contains(leak["$.card"], "4111111111111111") || leak["$.card"] != "[redacted]" {
 		t.Fatalf("card number reached the preview: %q", leak["$.card"])
+	}
+	if leak["$.otp"] != "[redacted]" {
+		t.Fatalf("one-time code reached the preview: %q", leak["$.otp"])
+	}
+	if leak["$.amount"] != "1250.5" {
+		t.Fatalf("benign amount masked: %q", leak["$.amount"])
 	}
 }
 

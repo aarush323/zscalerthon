@@ -42,6 +42,36 @@ func (c *captureHandler) Handle(_ context.Context, r slog.Record) error {
 func (c *captureHandler) WithAttrs([]slog.Attr) slog.Handler { return c }
 func (c *captureHandler) WithGroup(string) slog.Handler      { return c }
 
+// A one-time code arrives as a string attribute under a key that names it, so the handler must mask it there; the
+// same digits under a benign key or in a free-text message stay readable, because they are not a second factor.
+func TestHandlerMasksOneTimeCodeUnderItsKey(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(New(slog.NewJSONHandler(&buf, nil)))
+	log.Info("call finished", "otp", "123456", "code", 654321, "amount", 1250, "note", "order 123456")
+	log.Info("manual otp=123456 in the message")
+	out := buf.String()
+	if strings.Contains(out, `"otp":"123456"`) || strings.Contains(out, `"code":"654321"`) {
+		t.Fatalf("one-time code reached the log: %s", out)
+	}
+	if !strings.Contains(out, "[redacted]") || !strings.Contains(out, `"amount":1250`) {
+		t.Fatalf("expected the code masked and the amount kept: %s", out)
+	}
+}
+
+// The keyed hint is available for a value whose field name the caller knows and the log line does not carry.
+func TestLogValuerRedactedUnderKey(t *testing.T) {
+	var buf bytes.Buffer
+	log := slog.New(New(slog.NewJSONHandler(&buf, nil)))
+	log.Info("step-up", "value", RedactedUnder{Key: "otp", Value: "987654"})
+	out := buf.String()
+	if strings.Contains(out, "987654") {
+		t.Fatalf("one-time code leaked through RedactedUnder: %s", out)
+	}
+	if !strings.Contains(out, "[redacted]") {
+		t.Fatalf("expected a mask: %s", out)
+	}
+}
+
 // Non-string values are not stringified by the wrapper, so structured logging keeps its types.
 func TestHandlerKeepsNonStrings(t *testing.T) {
 	c := &captureHandler{}
