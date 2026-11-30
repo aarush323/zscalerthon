@@ -14,7 +14,8 @@ const maxPreviewRunes = 128
 // argsPreview describes arguments with short, DLP-redacted values for the audit log (TM-36 S1). It is only built
 // when the operator turns on ZT_AUDIT_INCLUDE_REDACTED_ARGS: the default record carries args_sha256 and args_shape
 // alone. Secrets and PII never leave the broker: redact is the engine's DLP masker, and every value is truncated
-// after redaction. Cross-agent and binary leaves are skipped because their own path is the finding.
+// after redaction, whatever its JSON type. Cross-agent and binary leaves are skipped because their own path is the
+// finding.
 func argsPreview(args jsontext.Value, redact func(string) string) map[string]string {
 	ex, err := fields.Extract(args, fields.Options{})
 	if err != nil {
@@ -31,18 +32,17 @@ func argsPreview(args jsontext.Value, redact func(string) string) map[string]str
 		if underAny(l.Path, anomalous) {
 			continue
 		}
-		switch l.Kind {
-		case fields.AnomalousKey, fields.Binary:
+		if l.Kind == fields.AnomalousKey || l.Kind == fields.Binary {
 			continue
-		case fields.Number, fields.Bool:
-			out[l.Path] = l.Text
-		default:
-			v := l.Text
-			if redact != nil {
-				v = redact(v)
-			}
-			out[l.Path] = truncateRunes(strings.ToValidUTF8(v, "\uFFFD"), maxPreviewRunes)
 		}
+		// Numbers and booleans are rendered to their string form and take the same path as strings: a card number
+		// or a one-time code is DLP-sensitive whatever JSON type it arrived as, so it must be masked and truncated
+		// here just like a string leaf.
+		v := l.Text
+		if redact != nil {
+			v = redact(v)
+		}
+		out[l.Path] = truncateRunes(strings.ToValidUTF8(v, "\uFFFD"), maxPreviewRunes)
 	}
 	return out
 }
