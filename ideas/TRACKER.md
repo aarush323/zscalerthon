@@ -64,6 +64,14 @@ report-only metric beyond one case. Resume only after the non-ML gaps are closed
 | # | Task | Status |
 |---|---|---|
 | T1 | `public` gaps: log channel fixed (analysis role no longer damps every leaf: log 100% → 76.5%, overall 44.8% → 40.2%); email/web need detection: add BIPIA + ASB payload families to the training split, retrain, re-measure once with `make bench-all` | open |
-| T3 | Verify `writeup/EVAL_REPORT.md` number by number and update it to the shipped classifier and the `public` suite | open |
 | T4 | Sandbox adapter (contract, token format, audit schema) when the Sentinel Sandbox is available | blocked on the sandbox |
 | T5 | Decide `web_request` access once the sandbox tool matrix is known | blocked on the sandbox |
+| T6 | **Submission blockers (review 2026-11-30):** get the Sentinel Sandbox (Bronze is pass/fail and we cannot run it); make the repo public before the deadline (the classifier release asset 404s anonymously, so a fresh-clone build fails until then) | open, P0 |
+| T7 | Deliverables not started: technical proposal PDF (≤ 5 pages), standalone architecture diagram, 5–7 min video, master index PDF, Bronze proof; README is a 3-line stub (needs quickstart, one-command demo, verify command, pinned SHA) | open, P0 |
+| T8 | `writeup/EVAL_REPORT.md` is stale: Prompt Guard 2 numbers, TBD cells, no `public` suite, no container latency; rewrite from `bench/results/all-2026-11-30` + container perf | open, P0 (was T3) |
+| T9 | Demo stack: broker ports cannot reach the host on the `internal: true` network (README smoke test cannot work); SOC dashboard not in compose; no scripted scenario that shows all four outcomes, a live reload and tamper detection | open, P1 |
+| T10 | CI red on every push: golangci-lint (≈250 findings, nearly all style or test code; govulncheck never ran after it). Trim `.golangci.yml` to meaningful linters, fix the rest | open, P1 |
+| T11 | Live mode never exercised: no harness drives an Ollama gemma4:e4b agent through the broker; block-message recovery and utility under a real model are unmeasured | open, P1 |
+| T12 | Threat model overclaims and is stale: TM-04 `resource.blob` decoding / `resource_link` scanning and `icons` validation are not implemented; PG2-22M referenced in 5 docs; "test reference" column points at research families, not executable tests. Mark each control built / not built, link real tests | open, P1 |
+| T13 | Runtime reload p99 27–44 ms alone, 56 ms with the machine loaded (target 50 ms) and not reported anywhere; container latency never measured at `--cpus 4 --memory 8g` | open, P1 |
+| T14 | Small: org name "Acme" hard-coded in `internal/decide/explain.go` (should come from policy); `internal/quarantine` has no tests; `bench_summary.py` header names bge even for candidates; startup warns about missing decide tables | open, P2 |
