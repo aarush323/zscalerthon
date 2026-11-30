@@ -78,6 +78,11 @@ ID=0
 # restore_state puts the stack back the way it was found: the original injection file, and the original signed
 # policy bundle in the policy volume. Without the bundle restore, the next run would find ledger_query correctly
 # re-pinned to a description the server no longer serves.
+#
+# The restore only returns the volume to the bundle this run started with. A previous run's approval is still in
+# it then, so a second run against the same stack sees the changed definition already approved. The demo is
+# written for a fresh stack: `docker compose -f deploy/docker-compose.yml down -v` first (or run demo-pins.sh
+# right after demo.sh started one).
 INJECT_ORIG=""
 POLICY_ORIG="none"
 restore_state() {
