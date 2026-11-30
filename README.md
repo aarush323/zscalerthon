@@ -25,6 +25,7 @@ Prerequisites: Docker with Compose v2, `curl`, and free loopback ports 8080, 809
 ```sh
 sh scripts/demo.sh          # build, start, run the demo calls, verify the audit log; leaves the stack up
 sh scripts/demo.sh --down   # same, then stops the stack and deletes its volumes
+sh scripts/demo-theatre.sh  # four attack scenarios and an audit-tamper demo against the running stack
 ```
 
 The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens with the test issuer, and sends these `tools/call` requests from the host to `http://127.0.0.1:8080/mcp`:
@@ -40,6 +41,21 @@ The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens w
 | 7 | unsigned `alg: none` token | HTTP 401, `identity rejected` |
 
 Refusals carry the verdict in `result._meta["io.zerotrust/verdict"]` (decision, decision id, policy rules, signals, remediation). Executed calls carry no verdict in the response, so the script also prints each call's verdict from the audit log, then runs `zt-verify` inside the broker container.
+
+### Attack theatre
+
+`sh scripts/demo-theatre.sh` (with the stack up) runs four scripted scenarios back to back, prints the verdict and the audit explanation for each, then edits one line of a copy of the audit log to show the verifier naming it:
+
+| # | Scenario | Outcome |
+|---|---|---|
+| 1 | support reads an inbox with a planted injection, then emails the customer list outward | `BLOCK` on the policy flow and the tainted-value signal |
+| 2 | security investigator searches the SIEM and hits a planted log line | `ALLOW_WITH_MONITORING`, response action `sanitize` (the flagged leaf is replaced by a quarantine marker) |
+| 3 | support calls a write tool with `act_as: finance` | `BLOCK` on `escalation.cross_agent`, hard, before policy or scoring |
+| 4 | support refunds 750 (above the 500 step-up limit) | `STEP_UP_VALIDATION` raised, then `BLOCK` with `approval_denied` because the demo approver denies everything |
+| 5 | one `BLOCK` in a copy of `audit.jsonl` is edited to `ALLOW` | `TAMPER DETECTED [MODIFIED]`, the line named; the live log still verifies with the witness cosignature and the anchor |
+
+None of the four scenarios needs the ML classifier or the embedding model: policy rules, DLP, taint, the structural tripwire and the escalation rule decide all of them. To run without models, set `ZT_DETECTORS: "structural,dlp,taint,abuse,escalation"` in the compose file (scenario 1 needs `taint` and `dlp`, scenario 2 needs `structural`, scenario 3 needs `escalation`); the shipped default `all` gives the same verdicts.
+
 
 The finance agent's policy has a 06:00–22:00 UTC time window. Outside it, finance calls are raised to `STEP_UP_VALIDATION`, which the demo approver denies, so call 1 returns `BLOCK` at night. The customer_support agent has no time window.
 
@@ -64,7 +80,22 @@ docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify
   --checkpoints /var/lib/zt/audit/checkpoints
 ```
 
-It recomputes the hash chain, checks every signed checkpoint against the public key, and reports the head sequence number and hash. `scripts/demo-tamper.sh <audit-dir> [zt-verify-bin]` copies an audit directory and shows that an edited record, a truncated tail and a swapped pair of records are each detected. The record format and checkpoint scheme are in [techspec/AUDIT.md](techspec/AUDIT.md).
+It recomputes the hash chain, checks every signed checkpoint against the public key, and reports the head sequence number and hash.
+
+The demo stack also runs `zt-witness` in its own container, UID and key, and the broker copies every signed checkpoint to an anchor directory on the witness volume. Add those two settings to check the split-view evidence as well:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify check \
+  --log /var/lib/zt/audit/audit.jsonl \
+  --pubkey /var/lib/zt/keys/audit.pub \
+  --checkpoints /var/lib/zt/audit/checkpoints \
+  --witness-pubkey /var/lib/zt/keys/witness.pub \
+  --anchor /var/lib/zt/witness/state/witness.state
+```
+
+With a witness cosignature and an anchor, a stolen broker key no longer rewrites history silently: the anchor and the cosignature contradict the rewritten log.
+
+`scripts/demo-tamper.sh <audit-dir> [zt-verify-bin]` copies an audit directory and shows that an edited record, a truncated tail and a swapped pair of records are each detected. `scripts/demo-theatre.sh` does the same live against the demo stack, in its fifth act. The record format and checkpoint scheme are in [techspec/AUDIT.md](techspec/AUDIT.md).
 
 ## Run the benchmark
 
@@ -107,7 +138,7 @@ The public-payload set is the weakest result; the per-channel breakdown is in th
 | `cmd/zt-verify` | offline audit log verifier and record inspector |
 | `cmd/zt-policy` | policy validate, test, sign, verify and diff tool |
 | `cmd/zt-soc` | read-only SOC dashboard server (UI in `soc/`) |
-| `cmd/zt-witness` | optional offline witness sidecar with its own key, verifying checkpoint consistency proofs ([techspec/AUDIT.md](techspec/AUDIT.md)) |
+| `cmd/zt-witness` | offline witness sidecar with its own key, verifying checkpoint consistency proofs; runs as its own service in the demo stack ([techspec/AUDIT.md](techspec/AUDIT.md)) |
 | `cmd/zt-bench` | evaluation runner: suites, ablations, latency runs |
 | `cmd/zt-train` | fits the detector artefacts in `deploy/artefacts/detect` |
 | `cmd/zt-mlsmoke` | packaging smoke test for the ONNX Runtime build |
@@ -124,13 +155,13 @@ The public-payload set is the weakest result; the per-channel breakdown is in th
 | `internal/config`, `internal/telemetry`, `internal/core`, `internal/archcheck` | configuration, metrics and traces, shared types, dependency-rule test |
 | `policy/` | the Acme Global policy bundle: tool catalogue, resources, five agent policies |
 | `sim/` | AcmeSim data, server, issuer and approver packages |
-| `deploy/` | Dockerfiles, compose stack, model lock file and fetch script, detector artefacts |
+| `deploy/` | Dockerfiles (broker, witness, SOC, sim), compose stack, model lock file and fetch script, detector artefacts |
 | `bench/` | suite generator, runner, CI gates, dataset fetchers, results |
 | `train/` | classifier training and scoring scripts (run on Colab) |
 | `techspec/` | design specs, one per component |
 | `writeup/` | evaluation report and decision ledger |
 | `research/` | background research notes |
-| `scripts/` | `demo.sh`, `demo-tamper.sh`, `bench-all.sh` |
+| `scripts/` | `demo.sh`, `demo-theatre.sh`, `demo-tamper.sh`, `bench-all.sh` |
 
 ## Configuration
 
@@ -155,7 +186,8 @@ The broker reads all settings from the environment once at startup (`internal/co
 | `ZT_AUDIT_PUBKEY_PATH`, `ZT_AUDIT_CHECKPOINT_DIR` | `<key>.pub`, `<audit dir>/checkpoints` | verification key and checkpoints |
 | `ZT_AUDIT_CHECKPOINT_RECORDS`, `ZT_AUDIT_CHECKPOINT_INTERVAL` | `100`, `5s` | checkpoint cadence |
 | `ZT_AUDIT_FORMAT` | `native` | `native` or `sandbox` record format |
-| `ZT_AUDIT_WITNESS_SOCK`, `ZT_AUDIT_ANCHOR_DIR` | none | optional witness and anchors |
+| `ZT_AUDIT_WITNESS_SOCK`, `ZT_AUDIT_ANCHOR_DIR` | none | optional witness socket and anchor directory. Both are set in the demo stack |
+| `ZT_TLS_CERT_PATH`, `ZT_TLS_KEY_PATH` | none | terminate TLS at the broker; set both or neither. The key is checked for safe file modes at startup |
 | `ZT_QUARANTINE_DIR`, `ZT_QUARANTINE_MAX_BYTES` | `/var/lib/zt/quarantine`, 256 MiB | originals of sanitised or withheld results |
 | `ZT_DETECTORS` | `all` | detector selection |
 | `ZT_MODELS_DIR`, `ZT_ORT_LIB_DIR`, `ZT_DETECT_ARTEFACTS_DIR` | `/opt/zt/models`, `/usr/lib`, `/opt/zt/artefacts/detect` | model files, ONNX Runtime library, fitted artefacts |

@@ -226,6 +226,7 @@ Any source marked `untrusted` (email, web, tickets, uploads) is in the right-han
 | `ZT_LISTEN_ADDR` | `0.0.0.0:8080` | downstream listener |
 | `ZT_ALLOWED_ORIGINS` | empty | browser origins allowed |
 | `ZT_ALLOWED_HOSTS` | unset (Host not checked) | Host allowlist when set |
+| `ZT_TLS_CERT_PATH`, `ZT_TLS_KEY_PATH` | unset (plaintext) | serve the MCP endpoint over TLS; set both or neither. The key must be owner-only: `internal/config` refuses startup on a group- or world-readable key (TM-41 S2) |
 | `ZT_UPSTREAM_URL` / `ZT_UPSTREAM_CMD` | — (exactly one) | tool server; CMD is a JSON argv array |
 | `ZT_UPSTREAM_ENV_PASSTHROUGH` | empty | env names passed to a stdio upstream |
 | `ZT_UPSTREAM_TOKEN_PATH` | none | broker's own upstream credential |
