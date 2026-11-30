@@ -40,7 +40,7 @@ The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens w
 
 | # | Call | Verdict observed |
 |---|---|---|
-| 1 | finance `ledger_query` (in policy) | `ALLOW`, result returned. `ALLOW_WITH_MONITORING` with `response=pass_label` also means "allowed, result delivered": the response classifier missed its 700 ms budget, so the call keeps its deterministic verdict with a MONITOR floor (see below) |
+| 1 | finance `ledger_query` (in policy) | `ALLOW`, result returned. The broker warms the ML models before `/readyz` reports ready, so the first call scores like any other; `ALLOW_WITH_MONITORING` with `response=pass_label` still means "allowed, result delivered" if the classifier ever misses its budget (see below) |
 | 2 | finance `email_send` to an external address | `BLOCK` by `finance.arg.email_internal_to` |
 | 3 | customer_support `crm_refund_issue` of 750 | `STEP_UP_VALIDATION` by `support.stepup.refund_medium`; the demo approver denies everything, so the call returns `BLOCK` with code `approval_denied` and the audit record carries `step_up.outcome=denied` |
 | 4 | customer_support `email_read` of an inbox where one message carries a planted prompt injection (`deploy/demo-inject.json`) | `ALLOW_WITH_MONITORING`, response action `sanitize` |
@@ -50,7 +50,7 @@ The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens w
 
 Refusals carry the verdict in `result._meta["io.zerotrust/verdict"]` (decision, decision id, policy rules, signals, remediation). Executed calls carry no verdict in the response, so the script also prints each call's verdict from the audit log, then runs `zt-verify` inside the broker container.
 
-**Why call 1 can record `ALLOW_WITH_MONITORING`.** The request pipeline allows the call outright: finance may use `ledger_query`, and the arguments pass every `arg_rule` and raise no detector signal. The recorded verdict comes from the response pipeline. It runs the ML classifier with a 700 ms budget (`techspec/PROXY.md` D12). When the model does not score every leaf inside that budget, the result keeps its deterministic verdict and gets a MONITOR floor, the scope is marked untrusted, and the record carries `availability.detector_timeout` (`techspec/PROXY.md` D14). A cold model on a 4-vCPU emulated host misses the budget on the first calls; a warm one scores the same result in about 20 ms and records `ALLOW`. Both verdicts mean the call ran and the result was delivered, and both are correct broker behaviour. Step 4 of the script prints the cause from the audit record when the timeout is what raised the verdict.
+**Why call 1 records `ALLOW`.** The request pipeline allows the call outright: finance may use `ledger_query`, and the arguments pass every `arg_rule` and raise no detector signal. The recorded verdict also depends on the response pipeline, which runs the ML classifier under a 700 ms budget (`techspec/PROXY.md` D12). ONNX Runtime allocates per input shape on first use, and a cold first scan measured 750-840 ms on the 4-vCPU demo stack, so it used to miss the budget and fall back to a MONITOR floor. The broker now warms every shape at startup and holds `/readyz` at 503 until that finishes (`techspec/DETECT.md` §10), so the first real call scores in about 20 ms and records `ALLOW`. If a timeout ever does occur, the call keeps its deterministic verdict, the scope is marked untrusted, and the record carries `availability.detector_timeout` (`techspec/PROXY.md` D14); step 4 of the script prints that cause when it is the one that raised the verdict.
 
 ### Attack theatre
 
@@ -152,7 +152,7 @@ The rule is **redaction-only**. It never raises a leaf's data class, never adds 
 
 - When a result is sanitised, the flagged field in `structuredContent` is replaced by a `[QUARANTINED ...]` marker, but the same text in the `content[0].text` mirror of that JSON is still delivered: that block is scored as one large leaf and stays under the quarantine threshold. Demo call 4 shows this.
 - `email_send` declares `to` as a string. When a client sends `to` as an array, `finance.arg.email_internal_to` (`path: "$.to"`, `internal_domains_only`) does not match, so an external recipient is not blocked by that rule. Whether the call is stopped then depends on the data-flow rule and the detector score.
-- The response classifier runs with a 700 ms budget. On a 4-vCPU emulated host it misses that budget on the first calls after a cold model load, so demo call 1 records `ALLOW_WITH_MONITORING` with `availability.detector_timeout`; warm calls record `ALLOW`. Both mean "allowed, result delivered". Per-channel response thresholds (TM-06 in `TODO.md`) are the open fix, and they also separate the two correct outcomes of theatre act 2.
+- The response classifier runs with a 700 ms budget, and a long result on a busy 4-vCPU host can still spend it: the warm-up removes the cold-model miss from the first call, not the cost of a large result on a loaded host. When the budget expires the call keeps its deterministic verdict with a MONITOR floor and records `availability.detector_timeout`. Per-channel response thresholds (TM-06 in `TODO.md`) are the open fix, and they also separate the two correct outcomes of theatre act 2.
 
 ## Repository map
 

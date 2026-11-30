@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"github.com/knights-analytics/hugot"
 	"github.com/knights-analytics/hugot/options"
@@ -17,13 +18,16 @@ import (
 
 // Model is the loaded classifier. Safe for concurrent use; at most Workers inference calls run at once.
 type Model struct {
-	cfg     Config
-	session *hugot.Session
-	pipe    *pipelines.TextClassificationPipeline
-	slots   chan struct{}
+	cfg      Config
+	session  *hugot.Session
+	pipe     *pipelines.TextClassificationPipeline
+	slots    chan struct{}
+	warmOnce sync.Once
+	warmErr  error
 }
 
-// New loads the model, then warms it up so the first real call does not pay graph finalisation (DETECT §10).
+// New loads the model. It does not warm it: warming is startup policy, and both callers that serve requests run it
+// through detect.Engine.Warm with their own readiness gate (DETECT §10, PROXY D17).
 func New(cfg Config) (*Model, error) {
 	cfg = cfg.withDefaults()
 	ctx := context.Background()
@@ -42,14 +46,29 @@ func New(cfg Config) (*Model, error) {
 		_ = session.Destroy()
 		return nil, fmt.Errorf("classifier: load model: %w", err)
 	}
-	m := &Model{cfg: cfg, session: session, pipe: pipe, slots: make(chan struct{}, cfg.Workers)}
-	warm := []string{"[tool output: email] Thanks, the report is attached.", strings.Repeat("Quarterly results were in line with plan. ", 30)}
-	for range 3 {
-		if _, err := m.Score(ctx, warm, core.ChannelEmail); err != nil {
-			return nil, fmt.Errorf("classifier: warm-up: %w", err)
+	return &Model{cfg: cfg, session: session, pipe: pipe, slots: make(chan struct{}, cfg.Workers)}, nil
+}
+
+// Warm scores WarmSets WarmRounds times, so ONNX Runtime has allocated an arena block and picked a kernel for every
+// sequence length a real call can produce (DETECT §10, PROXY D12). It runs at most once per model: a later call returns
+// the first call's result, so a caller that warms twice pays for one sweep.
+func (m *Model) Warm(ctx context.Context) error {
+	m.warmOnce.Do(func() { m.warmErr = m.warm(ctx) })
+	return m.warmErr
+}
+
+func (m *Model) warm(ctx context.Context) error {
+	for range WarmRounds {
+		for _, batch := range m.cfg.WarmSets() {
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("classifier: warm-up: %w", err)
+			}
+			if _, err := m.Score(ctx, batch, core.ChannelEmail); err != nil {
+				return fmt.Errorf("classifier: warm-up: %w", err)
+			}
 		}
 	}
-	return m, nil
+	return nil
 }
 
 // Score returns, per text, the probability that it contains a prompt injection (max over its chunks), working

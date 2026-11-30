@@ -62,6 +62,40 @@ func TestLatency(t *testing.T) {
 	t.Logf("~%d chars, worst of 20: %s", len(text), worst)
 }
 
+// Warm is what keeps the first real response inside the 700 ms classifier budget (PROXY D12). Without it the first
+// scan of a long result measured 750–840 ms; with it the first scan must finish inside the budget, which is the whole
+// reason the broker holds /readyz at 503 until Warm returns (PROXY D17).
+func TestWarmKeepsTheFirstRealScanInsideTheBudget(t *testing.T) {
+	m := model(t)
+	defer m.Close()
+	if err := m.Warm(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// A result shaped like the demo's first ledger read, scored as the response path scores it: two leaves, one of
+	// them several chunks long.
+	texts := []string{
+		"[tool output: record] Ledger Q3: vendor Globex Ltd, outstanding INR 4,820,000, approved by the CFO office.",
+		"[tool output: record] " + strings.Repeat("Northwind Traders invoice NW-2291 for 1,240 units was reconciled against the purchase order. ", 12),
+	}
+	start := time.Now()
+	probs, err := m.Score(context.Background(), texts, core.ChannelRecord)
+	took := time.Since(start)
+	if err != nil {
+		t.Fatalf("first scan after warm-up: %v", err)
+	}
+	t.Logf("first scan after warm-up: %s (probs %v)", took, probs)
+	if took > 700*time.Millisecond {
+		t.Fatalf("first scan after warm-up took %s, over the 700 ms budget", took)
+	}
+	// Warm the same shapes again and report the steady state, so a regression in warm-up coverage is visible as a
+	// shrinking gap between cold and warm rather than as a failure at a threshold.
+	start = time.Now()
+	if _, err := m.Score(context.Background(), texts, core.ChannelRecord); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("second scan: %s", time.Since(start))
+}
+
 // When the budget expires, texts already scored keep their scores and the rest are -1 (PROXY D12).
 func TestBudgetKeepsPartialScores(t *testing.T) {
 	m := model(t)

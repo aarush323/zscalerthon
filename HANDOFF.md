@@ -105,15 +105,20 @@ ZT_SOC_PORT=18090`. `demo.sh` fails fast, naming the busy port and its variable,
 
 `demo-theatre.sh` act 2 has two correct outcomes. Model-free the injected log line is sanitised out and the rest is
 relayed; with the models loaded the whole result is withheld (`BLOCK`, `withhold`). The script accepts both and says
-which fired. `demo.sh` call 1 can record `ALLOW_WITH_MONITORING` with `availability.detector_timeout` when the
-response classifier misses its 700 ms budget on a cold model; that is a MONITOR floor on an allowed call, not a
-refusal. Per-channel thresholds (TM-06) are the open fix for both.
+which fired. `demo.sh` call 1 records `ALLOW`: the broker warms every ML input shape before `/readyz` reports ready
+(`internal/detect/warmup.go`, `internal/startup`), so a cold first scan no longer misses the 700 ms budget. A miss on a
+loaded host still gives `ALLOW_WITH_MONITORING` with `availability.detector_timeout`, a MONITOR floor on an allowed
+call, not a refusal. Per-channel thresholds (TM-06) are the open fix left in the response path.
 
 The demo still has known deployment gaps (no witness service, no read-only root FS, host-port plumbing). They are
 listed in `TODO.md` P1, and in `techspec/THREAT_MODEL.md` “Where the demo deployment differs”.
 
 ## Gotchas
 
+- **The threat-model counts are generated, not written.** `python3 scripts/tm_counts.py` parses every `TM-xx` row of
+  `techspec/THREAT_MODEL.md` and counts the controls by status; `--check` fails when a doc quotes a different number.
+  Update the table, run the script, copy its output into the docs. (The counts had drifted to 132/13, 134/11 and
+  126/145 before the script existed; the table, not the prose, is the source of truth.)
 - **Models/datasets are not all in git.** `models/` and `bench/datasets/` contain large artefacts; a fresh clone may
   need the release asset or `train/colab_pipeline.sh`. The broker runs with detectors disabled
   (`ZT_DETECTORS=none`) if models are absent, but the honest benchmark will not reproduce.
@@ -135,7 +140,7 @@ listed in `TODO.md` P1, and in `techspec/THREAT_MODEL.md` “Where the demo depl
 | Item | State |
 |---|---|
 | Code, tests, CI gate | green locally (`go build`, `go vet`, `go test ./...`, `make check`) |
-| Threat model | 42 threats, 145 controls, 132 built / 13 partial / 0 missing, each with a file + test |
+| Threat model | 42 threats, 145 controls, 132 built / 13 partial / 0 missing, each with a file + test; the totals come from `scripts/tm_counts.py` |
 | Architecture diagram | regenerated PNG/SVG + editable draw.io and generator script |
 | Proposal | `writeup/PROPOSAL.md` updated to 132/145; PDF not exported yet |
 | Eval report | **stale** — must be regenerated from `bench/results/` (P0) |
