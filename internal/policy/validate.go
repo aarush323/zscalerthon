@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -975,6 +976,16 @@ func DiffPrivilege(old, next *Snapshot) (string, []string) {
 		expanded = append(expanded, "global.require_signed_pins disabled")
 	} else if !old.Global.RequireSignedPins && next.Global.RequireSignedPins {
 		narrowed = true
+	}
+
+	// Pins: removing an approval is an expansion (the tool falls back to trust-on-first-use, TM-25).
+	if old.Pins.Instructions != "" && next.Pins.Instructions != old.Pins.Instructions {
+		expanded = append(expanded, "pins.instructions removed or changed")
+	}
+	for _, cp := range old.Pins.Tools {
+		if !slices.ContainsFunc(next.Pins.Tools, func(n PinClaim) bool { return n == cp }) {
+			expanded = append(expanded, fmt.Sprintf("pins.tools entry removed or changed: %s/%s", cp.Tool, cp.Server))
+		}
 	}
 
 	// Passthrough methods.

@@ -159,3 +159,41 @@ func TestPinsAreMonotonic(t *testing.T) {
 		t.Fatalf("turning require_signed_pins on reported %v", v)
 	}
 }
+
+// TestPinsAreNotRemovedByATightening: removing an approval loosens the bundle, because the tool falls back to trust
+// on first use; CheckTightening and DiffPrivilege both name it (PROXY D10, TM-25).
+func TestPinsAreNotRemovedByATightening(t *testing.T) {
+	h := strings.Repeat("aa", 32)
+	cur := loadAcmeBundle(t)
+	cur.Pins = PinsYAML{Instructions: "read only", Tools: []PinYAML{{Tool: "ledger_query", SHA256: h}}}
+	cur.Global.RequireSignedPins = true
+
+	next := loadAcmeBundle(t)
+	next.BundleVersion++
+	next.Pins = PinsYAML{Tools: []PinYAML{{Tool: "ledger_query", SHA256: h}}} // instructions dropped
+	next.Global.RequireSignedPins = true
+	if v := CheckTightening(cur, next); len(v) == 0 || !strings.Contains(v[0], "pins.instructions") {
+		t.Fatalf("dropping pins.instructions was not reported: %v", v)
+	}
+
+	next2 := loadAcmeBundle(t)
+	next2.BundleVersion++
+	next2.Pins = PinsYAML{Instructions: "read only"} // the tool pin removed
+	next2.Global.RequireSignedPins = true
+	if v := CheckTightening(cur, next2); len(v) == 0 || !strings.Contains(v[0], "pins.tools entry removed") {
+		t.Fatalf("dropping a tool pin was not reported: %v", v)
+	}
+
+	curSnap, err := Compile(cur, "d1", "k", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	nextSnap, err := Compile(next2, "d2", "k", time.Time{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change, expanded := DiffPrivilege(curSnap, nextSnap)
+	if change != PrivilegeExpanded || len(expanded) == 0 {
+		t.Fatalf("privilege diff %s %v, want expanded", change, expanded)
+	}
+}

@@ -63,6 +63,18 @@ func CheckTightening(cur, next *Bundle) []string {
 		}
 	}
 
+	// Pins (PROXY D10, TM-25): a pin may be added, never removed or changed. Removing an approval loosens the
+	// bundle, because the tool falls back to trust-on-first-use; changing one hash is a new approval, not a
+	// tightening, and belongs in its own reviewed bundle.
+	for _, cp := range cur.Pins.Tools {
+		if !slices.ContainsFunc(next.Pins.Tools, func(n PinYAML) bool { return n == cp }) {
+			bad("pins.tools entry removed or changed: %s/%s", cp.Tool, cp.Server)
+		}
+	}
+	if cur.Pins.Instructions != "" && next.Pins.Instructions != cur.Pins.Instructions {
+		bad("pins.instructions removed or changed")
+	}
+
 	// Passthrough methods: subset with identical scan mode.
 	for _, pm := range next.PassthroughMethods {
 		if !slices.Contains(cur.PassthroughMethods, pm) {
