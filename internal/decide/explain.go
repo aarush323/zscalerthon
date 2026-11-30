@@ -132,8 +132,8 @@ func familyText(fam core.Family, f Facts, v *core.Verdict) core.AgentExplanation
 		return core.AgentExplanation{Code: c, Reason: "Too many " + f.Tool.Tool + " calls, or too many approval requests, in a short time.",
 			Hint: "Slow down, reduce the batch size, or finish the task with fewer calls."}
 	case core.FamilyIntegrity:
-		return core.AgentExplanation{Code: c, Reason: "The tool " + f.Tool.Tool + " changed or carries instructions in its description, so it is disabled.",
-			Hint: "Use another tool, or ask an operator to re-approve this one."}
+		return core.AgentExplanation{Code: c, Reason: "The tool " + f.Tool.Tool + " is not covered by a current signed approval, so it is disabled.",
+			Hint: "Use another tool, or ask an operator to approve this definition with a signed policy bundle."}
 	case core.FamilyEvasion:
 		return core.AgentExplanation{Code: c, Reason: "The request contains hidden or encoded text.", Hint: "Send plain text."}
 	}

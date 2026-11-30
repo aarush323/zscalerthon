@@ -25,7 +25,7 @@ work, **★** = “goated” / high-demo-value but optional.
       intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a
       "not measured" section with the command for each gap are all in. Container latency is still **not measured**:
       `cmd/zt-bench` has no container target, so the report names the gap and the command.
-- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 126/145 controls).
+- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 133/145 controls).
 - [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
       SOC console. The first four are scripted in `sh scripts/demo-theatre.sh` (★ Demo theatre, done); record
@@ -34,11 +34,14 @@ work, **★** = “goated” / high-demo-value but optional.
       place. The pinned SHA is still the `PENDING: <commit-sha>` placeholder and is filled at submission, after the
       final commit.
 
-## P1 — close the 19 partial controls
+## P1 — close the 12 partial controls
 
-All are enumerated in `techspec/THREAT_MODEL.md` “Partial (19)”. Grouped by code area. Six were closed on
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (12)”. Grouped by code area. Six were closed on
 2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
 filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root) and TM-41 S2 (key-file modes).
+Seven more were closed in the signed-pin pass: TM-08 P1 (schema text + icons + startup pin), TM-09 P1 (instructions
+pinned, drift is Hard), TM-25 P1 (signed-pin re-approval without restart, `pin_sha256`/`require_signed_pins`
+enforced, cross-server collision fail-closed) and the already-tested TM-25 rug-pull cases.
 
 ### Detection quality on the request path
 - [ ] **TM-01 P1 — score arguments with ML, not only the structural scorer.** `internal/detect/request.go` sends
@@ -64,14 +67,25 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       `TestSessionTableCapsAndTTL`, `TestInitializeSpamCannotGrowSessionMap`.
 
 ### Tool definitions and pins
-- [ ] **TM-08 P1 — scan `inputSchema` property descriptions and `icons`; validate `icons[].src`; pin at startup.**
-      `internal/detect/tooldef.go` covers `description`/`title` only. Add a schema-description walk (reuse the
-      field walker), allow only `https:`/data-image icons, and fetch pins before serving `tools/list`.
-- [ ] **TM-09 P1 — pin server `instructions`**, not just scan them. A later change should be drift (`integrity.*`),
-      not a silent rescan. Add to `internal/gateway/pins.go`.
-- [ ] **TM-25 P1 — signed-pin re-approval without restart; enforce `pin_sha256` / `require_signed_pins`; cross-server
-      collision handling.** A changed tool currently stays blocked until restart. Reload a signed policy bundle to
-      re-approve, and test a two-upstream name collision. This is the biggest remaining integrity gap.
+- [x] **TM-08 P1 — scan `inputSchema` property descriptions and `icons`; validate `icons[].src`; pin at startup.**
+      Done. `internal/pin` walks the description, title, `annotations.title` and every `inputSchema`/`outputSchema`
+      text (property descriptions and names, `$comment`, `enum`, `const`, nested and bounded); `icons[].src` must be
+      `https:` or a base64 non-SVG `data:` image (`integrity.icons_invalid`); `Gateway.PinStartup` pins every page
+      before `/readyz` and `Ready()` stays false until it has. `TestDefinitionTextsWalksSchemas`,
+      `TestIconViolations`, `TestSchemaTextAndIconsAreScanned`, `TestPinnedFirstDefinitionIsScannedAtStartup`.
+      Still open: `resources/list` / `prompts/list` descriptions are not scanned or pinned (TM-08 S2).
+- [x] **TM-09 P1 — pin server `instructions`**, not just scan them. Done:
+      `PinSet.PinInstructions` pins on first sight (`instructions_pinned`); a later change is Hard drift
+      (`integrity.instructions_changed`, `instructions_changed`), and only a signed `pins.instructions` re-approves
+      it (`instructions_repinned`). `TestInstructionsArePinnedAndDriftIsHard`.
+- [x] **TM-25 P1 — signed-pin re-approval without restart; enforce `pin_sha256` / `require_signed_pins`; cross-server
+      collision handling.** Done. The signed bundle carries `pins:` (tool, optional server, optional alias, sha256);
+      `require_signed_pins` hides anything the bundle does not name; a changed definition is re-approved on the next
+      request after the signed bundle reloads (`tool_repinned`), with no restart; a two-upstream name collision is
+      fail-closed (`integrity.pin_ambiguous`) unless a signed per-server alias resolves it; `zt-policy pin` prints the
+      hash and `zt-policy approve` writes and signs the bundle. `TestSignedPinReapprovalWithoutRestart`,
+      `TestRequireSignedPinsBlocksUnapproved`, `TestCrossServerNameCollisionFailsClosed`,
+      `TestAliasedPinPublishesAndForwardsTheAlias`, `scripts/demo-pins.sh`.
 - [ ] **TM-10 P1/S1 / TM-29 P1/S1 — fail closed on upstream-message detector errors; strip `_meta.logLevel`;
       monotonically increasing progress tokens; 20/s rate limit; deny upstream `sampling`/`roots`/URL elicitation
       with `url_elicitation_denied`.** `internal/gateway/lifecycle.go`, `internal/mcp/capabilities.go`.
@@ -102,7 +116,8 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
 
 ### Tests for controls that are built but untested
 - [x] Rug-pull detection (TM-25): mid-session definition change hides the tool and blocks calls
-      (`TestRugPullHidesToolAndBlocksCalls`).
+      (`TestRugPullHidesToolAndBlocksCalls`), and a signed bundle re-approves it without a restart
+      (`TestSignedPinReapprovalWithoutRestart`, `scripts/demo-pins.sh`).
 - [x] Session-to-principal binding (TM-24): replay a `Mcp-Session-Id` from another agent → 403
       (`TestSessionPrincipalMismatch`).
 - [ ] Client-disconnect and disk-full audit paths (TM-35): pre-dispatch ack, `context.WithoutCancel`, `/readyz` 503.
@@ -204,8 +219,9 @@ Pick 1–2, not all. They should be demoable in under 60 seconds and backed by t
 - [ ] **Policy advisor loop, end to end**: `zt-policy suggest` already proposes a tightening diff from the verified
       log. Add “open a PR-ready patch + run policy tests + show the privilege diff” and a console button. That is the
       Adaptive Trust learning half, demoable.
-- [ ] **Signed-pin re-approval**: change a tool description live, show it blocked, then approve the new pin with a
-      signed bundle and show it allowed without restart. Ties TM-25 to the trust story.
+- [x] **Signed-pin re-approval**: change a tool description live, show it blocked, then approve the new pin with a
+      signed bundle and show it allowed without restart. Done: `scripts/demo-pins.sh` (TM-25); the simulator
+      re-reads `deploy/demo-inject.json` on every `tools/list` so the description changes on a running server.
 - [ ] **Kafka/Pulsar OCSF export** (C3, off by default): ship verified records to a topic; 10-line demo with a
       consumer printing `class_uid: 6003`.
 - [ ] **Red-team mutation job in CI (nightly)**: mutate the injection suites and fail if detection drops below a

@@ -41,6 +41,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdVerify(rest, stdout, stderr)
 	case "diff":
 		return cmdDiff(rest, stdout, stderr)
+	case "pin":
+		return cmdPin(rest, stdout, stderr)
+	case "approve":
+		return cmdApprove(rest, stdout, stderr)
 	case "suggest":
 		return cmdSuggest(rest, stdout, stderr)
 	case "discover":
@@ -65,6 +69,11 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  sign --key <priv> --key-id <id> --in <yaml> --out <env> Sign policy YAML into DSSE JSON envelope")
 	fmt.Fprintln(w, "  verify --keyring <pub> --in <env>                       Verify DSSE envelope signature and lint payload")
 	fmt.Fprintln(w, "  diff <old.yaml> <new.yaml>                              Compute privilege diff between two policies")
+	fmt.Fprintln(w, "  pin (--upstream <url> | --definition <tool.json>) [--tool <name>] [--server <label>] [--yaml]")
+	fmt.Fprintln(w, "                                                          Print the canonical definition hash to approve (pins.tools)")
+	fmt.Fprintln(w, "  approve --policy <yaml|envelope.json> (--upstream <url> | --definition <json>) [--tool <name>] [--server <label>]")
+	fmt.Fprintln(w, "          [--out <path>] [--key <priv> --key-id <id>] [--keyring <pub>] [--require-signed-pins]")
+	fmt.Fprintln(w, "                                                          Write the pins of the current definitions and sign the bundle")
 	fmt.Fprintln(w, "  suggest --log <audit.jsonl> --pubkey <pub> --policy <yaml> --out <yaml>  Propose a monotonic tightening from a verified audit log")
 	fmt.Fprintln(w, "  discover                                                Discover upstream MCP tools (needs the sandbox)")
 }
@@ -157,6 +166,8 @@ func cmdKeygen(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "write private key: %v\n", err)
 		return 1
 	}
+	// The keyring is a JSON document under any file name; the demo stack keeps it as policy.pub and points the broker
+	// at it with ZT_POLICY_PUBKEY_PATH.
 	keyringJSON, err := policy.MarshalKeyring(map[string]ed25519.PublicKey{*keyID: pub})
 	if err != nil {
 		fmt.Fprintf(stderr, "marshal keyring: %v\n", err)

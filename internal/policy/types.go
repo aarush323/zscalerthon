@@ -95,9 +95,40 @@ type Bundle struct {
 	Global             GlobalYAML              `yaml:"global"`
 	Org                OrgYAML                 `yaml:"org"`
 	PassthroughMethods []PassthroughMethodYAML `yaml:"passthrough_methods"`
-	Resources          []ResourceYAML          `yaml:"resources"`
-	Tools              map[string]ToolYAML     `yaml:"tools"`
-	Agents             map[string]AgentYAML    `yaml:"agents"`
+	// Pins are the approved tool-definition hashes and the pinned server-instructions hash (PROXY D10, TM-09,
+	// TM-25). A signed bundle is the only way to approve a changed definition without a restart.
+	Pins      PinsYAML             `yaml:"pins"`
+	Resources []ResourceYAML       `yaml:"resources"`
+	Tools     map[string]ToolYAML  `yaml:"tools"`
+	Agents    map[string]AgentYAML `yaml:"agents"`
+}
+
+// PinsYAML is the `pins:` block of a policy bundle.
+type PinsYAML struct {
+	// Instructions pins the upstream server's `instructions` text (TM-09). A later change is drift.
+	Instructions string `yaml:"instructions,omitempty"`
+	// Tools lists approved tool definitions. `tool` alone accepts that name from any server; `tool` + `server`
+	// approves exactly that pair under `pins.alias` (TM-25). A name that two upstreams both expose, with no alias,
+	// is ambiguous and stays fail-closed.
+	Tools []PinYAML `yaml:"tools"`
+}
+
+// PinYAML approves one tool definition by the canonical SHA-256 of the whole `Tool` object.
+type PinYAML struct {
+	Tool        string `yaml:"tool"`
+	Server      string `yaml:"server,omitempty"`
+	SHA256      string `yaml:"sha256"`
+	Alias       string `yaml:"alias,omitempty"`
+	Description string `yaml:"description,omitempty"`
+}
+
+// PinClaim is one compiled entry of `pins.tools`: the approved definition hash of a tool, optionally bound to one
+// upstream server and exposed under a broker alias (THREAT_MODEL TM-25).
+type PinClaim struct {
+	Tool   string `json:"tool"`
+	Server string `json:"server,omitempty"`
+	Alias  string `json:"alias,omitempty"`
+	SHA256 string `json:"sha256"`
 }
 
 type GlobalYAML struct {
@@ -295,6 +326,7 @@ type Snapshot struct {
 	Global      GlobalConfig
 	Org         OrgConfig
 	Passthrough map[string]PassthroughRule // method -> scan mode
+	Pins        PinSet                     // approved tool-definition and instructions hashes (TM-09, TM-25)
 	Resources   []CompiledResource
 	Tools       map[string]*ToolSpec  // O(1) lookup by tool name
 	Agents      map[string]*AgentSpec // O(1) lookup by verified principal
@@ -535,6 +567,83 @@ func (s *Snapshot) Tool(toolName string) (*ToolSpec, bool) {
 	}
 	t, ok := s.Tools[toolName]
 	return t, ok
+}
+
+// PinSet is the compiled `pins:` block: the instructions the operator approved and the approved tool-definition
+// hashes (PROXY D10, TM-09, TM-25).
+type PinSet struct {
+	Instructions string
+	Tools        []PinClaim
+}
+
+// PinDecision is what the signed bundle says about one observed definition.
+type PinDecision int
+
+// Pin decisions.
+const (
+	// PinUnlisted: the bundle has no entry for this tool from this server. Only `require_signed_pins: true`
+	// (or a policy that pins at all) turns that into a refusal; see Gateway.
+	PinUnlisted PinDecision = iota
+	// PinApproved: the observed hash is the approved hash.
+	PinApproved
+	// PinDenied: an entry covers this tool and names a different hash. Fail closed.
+	PinDenied
+	// PinAmbiguous: more than one entry could approve this observation (a tool-only pin plus a per-server pin,
+	// or two per-server pins). Fail closed (TM-25 cross-server collision).
+	PinAmbiguous
+)
+
+// Decide reports the signed bundle's decision for one observed definition of tool from server. server is the
+// broker's label for the upstream; alias is the broker-facing name the tool is published under.
+func (p PinSet) Decide(tool, server, alias, hash string) (PinDecision, PinClaim) {
+	var matching []PinClaim
+	for _, c := range p.Tools {
+		if c.Tool != tool {
+			continue
+		}
+		if c.Server == "" || (c.Server == server && c.Alias == alias) {
+			matching = append(matching, c)
+		}
+	}
+	switch {
+	case len(matching) == 0:
+		return PinUnlisted, PinClaim{}
+	case len(matching) > 1:
+		return PinAmbiguous, PinClaim{}
+	case matching[0].SHA256 == hash:
+		return PinApproved, matching[0]
+	}
+	return PinDenied, matching[0]
+}
+
+// Approved reports whether the bundle approves this definition (PinApproved).
+func (p PinSet) Approved(tool, server, alias, hash string) bool {
+	d, _ := p.Decide(tool, server, alias, hash)
+	return d == PinApproved
+}
+
+// Pinned reports whether the bundle names this tool at all (from any server).
+func (p PinSet) Pinned(tool string) bool {
+	for _, c := range p.Tools {
+		if c.Tool == tool {
+			return true
+		}
+	}
+	return false
+}
+
+// Claims returns the approved entries (read-only).
+func (p PinSet) Claims() []PinClaim { return p.Tools }
+
+// AliasOf returns the broker-facing name for (tool, server): the approved pin's alias when it has one, else the
+// upstream name itself.
+func (p PinSet) AliasOf(tool, server string) string {
+	for _, c := range p.Tools {
+		if c.Tool == tool && c.Server == server && c.Alias != "" {
+			return c.Alias
+		}
+	}
+	return tool
 }
 
 // Agent looks up a compiled agent specification in O(1).

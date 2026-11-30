@@ -135,9 +135,8 @@ func schemaBounded(raw []byte) bool {
 // argsSignal validates tool arguments against the pinned inputSchema. It returns a Hard integrity signal when the
 // arguments do not match the declared shape (type confusion, unexpected fields where the schema forbids them,
 // missing required fields) or when the pinned definition itself is unbounded.
-func (g *Gateway) argsSignal(name string, args jsontext.Value) *core.Signal {
-	pin, ok := g.pins.Tool(name)
-	if !ok || !pin.Usable() {
+func (g *Gateway) argsSignal(pin *PinnedTool, args jsontext.Value) *core.Signal {
+	if pin == nil {
 		return nil
 	}
 	e := g.schemas.forPin(pin)
@@ -161,9 +160,8 @@ func (g *Gateway) argsSignal(name string, args jsontext.Value) *core.Signal {
 
 // outputSignal validates structuredContent against the pinned outputSchema (TM-05: directives smuggled into
 // unexpected keys or typed fields of a record).
-func (g *Gateway) outputSignal(name string, result jsontext.Value) *core.Signal {
-	pin, ok := g.pins.Tool(name)
-	if !ok || !pin.Usable() {
+func (g *Gateway) outputSignal(pin *PinnedTool, result jsontext.Value) *core.Signal {
+	if pin == nil {
 		return nil
 	}
 	e := g.schemas.forPin(pin)

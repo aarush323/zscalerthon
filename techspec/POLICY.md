@@ -52,7 +52,7 @@ description: "..."                # optional; shown in audit / SOC dashboard
 
 global:
   default_action: BLOCK           # required; MUST be "BLOCK" (validator refuses any other value)
-  require_signed_pins: false      # bool; default false: startup pinning is trusted (PROXY D10)
+  require_signed_pins: false      # bool; true: only a tool named by a signed pin is served (PROXY D10, TM-25)
   taint_ttl: "30m"                # duration; taint ledger sliding window when no task/session scope exists (DETECT §8)
   max_tainted_bytes_per_sink: 256 # int; slow-drip threshold per (session, sink) (DETECT §7)
 
@@ -97,8 +97,18 @@ tools:                            # complete tool catalogue (all 26 tools; zero 
     max_text_ratio: 1.0           # float in (0, 1]; expected free-text fraction (DETECT §5.4)
     destructive: false            # bool; irreversible state/data destruction
     irreversible_financial: false # bool; payment/refund/bank-change flag
-    pin_sha256: ""                # optional 64-hex canonical MCP Tool definition SHA-256 (PROXY D10, F-11)
+    pin_sha256: ""                # optional 64-hex canonical MCP Tool definition SHA-256 (PROXY D10, F-11, TM-25)
     impact_override: 0.0          # optional (0,1]; replaces the DECISIONS §3 impact-table value for this tool
+
+pins:                             # signed approvals of upstream definitions (PROXY D10, TM-09, TM-25)
+  instructions: ""                # optional; the exact server instructions text approved (TM-09); a later change
+                                  # is drift (integrity.instructions_changed) until this text matches again
+  tools:                          # optional; each entry approves one canonical definition hash
+    - tool: "ledger_query"        # the upstream tool name
+      server: "acme"              # optional upstream label (ZT_UPSTREAM_LABEL); omit to approve the name from any server
+      alias: "ledger_query"       # required with server; the broker-facing name the tool is published and called under
+      sha256: "<64-hex>"          # required; canonical SHA-256 of the whole Tool object (zt-policy pin prints it)
+      description: ""             # optional operator note; never sent to an agent
 
 agents:                           # all 5 agents keyed by verified token principal ID
   <agent_id>:
@@ -258,7 +268,7 @@ Notice that `email_rule_create`, `file_share`, `web_request`, and `siem_config_u
 
 Because **zero** tool names, resource URIs, or domain names live in Go code, adapting to the Sentinel Sandbox takes four mechanical steps in one PR (target < 15 minutes):
 
-1. **Discover & pin tools:** Run the broker's `zt-policy discover --upstream <ZT_UPSTREAM_URL>` against the sandbox MCP server to dump the 26 real tool names, `inputSchema` paths, and canonical SHA-256 definition pins.
+1. **Discover & pin tools:** Run `zt-policy pin --upstream <ZT_UPSTREAM_URL>` against the shipped MCP server to print each tool's canonical SHA-256 definition hash, then `zt-policy approve --policy <bundle> --server <label> --upstream <ZT_UPSTREAM_URL> --key <priv> --key-id <id> --out <bundle>` to write the `pins:` entries, raise `bundle_version` and sign the bundle. The same command re-approves a definition after a legitimate change (TM-25); `zt-policy discover` remains the sandbox-gated variant.
 2. **Update `policy/acme.yaml`:**
    - Replace the 26 placeholder keys under `tools:` with the real tool names, paste each `pin_sha256`, and set `global.require_signed_pins: true`.
    - Map `classification_by_arg` JSONPaths and `arg_rules` paths to the real parameter names from `inputSchema`.
@@ -383,7 +393,7 @@ This directly closes [PROXY_REVIEW F-04](reviews/PROXY_REVIEW.md): Public/Intern
 
 ### 4.4 How Tool Risk Facts Reach Other Packages
 
-- **`gateway`:** reads `snap.Passthrough`, `snap.Tools[name].PinSHA256`, `snap.Global.RequireSignedPins`, `snap.Agents[id].AllowedToolNames()` (for `tools/list` filtering, D10), `snap.Agents[id].AllowResources` / `AllowPrompts` (F-01), and `snap.FailModeFor(tool, res.ResolvedClass)`.
+- **`gateway`:** reads `snap.Passthrough`, `snap.Tools[name].PinSHA256`, `snap.Pins` (`Decide`, `AliasOf`), `snap.Global.RequireSignedPins`, `snap.Agents[id].AllowedToolNames()` (for `tools/list` filtering, D10), `snap.Agents[id].AllowResources` / `AllowPrompts` (F-01), and `snap.FailModeFor(tool, res.ResolvedClass)`.
 - **`detect`:** reads `tool.Effect`, `tool.SinkClass`, `tool.SourceType`, `tool.TrustSource`, `tool.MaxTextRatio`, `snap.Org.InternalDomains`, `snap.Org.URLAllowlist`, `snap.Org.Canaries`, `snap.Resources` (markers & classifications), `snap.Global.MaxTaintedBytesPerSink`, `agent.DisplayName`, `agent.AnalysesUntrustedContent`, and `agent.RateLimits` directly from the request's `*Snapshot`.
 - **`decide`:** receives `EvalResult` (`Action`, `DeterminingRules`, `ResolvedClass`, `BundleVersion`, `BundleDigest`) plus `agent.MaxStepUpsPerSession` and `tool.Destructive` / `tool.IrreversibleFinancial`.
 
@@ -465,7 +475,7 @@ Runs automatically both in CI and during every broker load/reload:
 | Rule | Check | Why It Matters |
 |---|---|---|
 | **L01** | `global.default_action == "BLOCK"` | Guarantees default-deny cannot be disabled. |
-| **L02** | Every tool in `tools:` has valid `effect`, `sink_class`, `source_type`, `trust_source`, `classification`, `max_classification >= classification`, `0 < max_text_ratio <= 1.0`. | Guarantees `DETECT.md` and `PROXY D14` never see missing metadata. |
+| **L02** | Every tool in `tools:` has valid `effect`, `sink_class`, `source_type`, `trust_source`, `classification`, `max_classification >= classification`, `0 < max_text_ratio <= 1.0`; every `pins.tools[]` entry has a lowercase 64-hex `sha256`, a valid server label, a unique `alias` that is not a different catalogue name, a catalogued target, and no tool-wide pin alongside a per-server pin for the same tool. | Guarantees `DETECT.md` and `PROXY D14` never see missing metadata, and an approval can never be ambiguous (PROXY D10, TM-25). |
 | **L03** | Every tool referenced in any agent's `allow_tools` or `forbid_tools` exists in `tools:`. | Catches typos that would silently create dead rules. |
 | **L04** | No tool appears in both `allow_tools` and `forbid_tools` of the same agent. | Eliminates contradictory/unreachable permits. |
 | **L05** | All rule IDs across the bundle are unique and match `^[a-z0-9_]+(\.[a-z0-9_]+)+$`. | Ensures audit `matched_rules` and explanations are unambiguous. |

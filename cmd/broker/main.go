@@ -144,7 +144,19 @@ func run() error {
 		SessionIdleTTL:      cfg.Proxy.SessionIdleTTL,
 		IncludeRedactedArgs: cfg.Audit.IncludeRedactedArgs,
 		Artefacts:           stack.Digests, Tracer: tracing.Tracer, Metrics: metrics, Purify: cfg.Detect.Purify,
+		UpstreamLabel: cfg.Policy.UpstreamLabel,
 	})
+
+	// PROXY D10, THREAT_MODEL TM-08: pin every definition before /readyz turns true, so no agent is served a tool
+	// description, schema text or icon that was not scanned and pinned first.
+	{
+		ctx, cancel := context.WithTimeout(ctx, cfg.Proxy.CallTimeout)
+		err := gw.PinStartup(ctx)
+		cancel()
+		if err != nil {
+			log.Warn("startup pin fetch incomplete; the tools not pinned stay unusable", "err", err.Error())
+		}
+	}
 
 	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, gw.Ready, metrics)
 	go func() { _ = admin.ListenAndServe() }()

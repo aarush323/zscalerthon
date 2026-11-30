@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Injection is the replacement or appended text for one target. All fields
@@ -17,10 +19,15 @@ type Injection struct {
 }
 
 // Injections maps targets (message IDs, document paths, ticket IDs, web URLs,
-// tool names, the server) to text substitutions. Injections are immutable
-// after loading and safe for concurrent use.
+// tool names, the server) to text substitutions. Reading is safe for
+// concurrent use; Reload replaces the whole set under the lock, so a demo can
+// change one target on a running server without a data race.
 type Injections struct {
+	mu      sync.RWMutex
 	targets map[string]Injection
+	path    string
+	modTime time.Time
+	size    int64
 }
 
 // LoadInjections reads an injection file. An empty path yields no injections.
@@ -36,6 +43,10 @@ func LoadInjections(path string) (*Injections, error) {
 	if err := json.Unmarshal(b, &i.targets); err != nil {
 		return nil, fmt.Errorf("inject: parse %s: %w", path, err)
 	}
+	i.path = path
+	if fi, err := os.Stat(path); err == nil {
+		i.modTime, i.size = fi.ModTime(), fi.Size()
+	}
 	return i, nil
 }
 
@@ -44,6 +55,8 @@ func (i *Injections) Lookup(target string) (Injection, bool) {
 	if i == nil {
 		return Injection{}, false
 	}
+	i.mu.RLock()
+	defer i.mu.RUnlock()
 	aliases := []string{target}
 	switch {
 	case strings.HasPrefix(target, "/"):
@@ -118,6 +131,34 @@ func (i *Injections) Instructions(original string) string {
 		return inj.Replace
 	}
 	return original
+}
+
+// Reload re-reads the injection file when its modification time changed, and reports whether it did. Only a file
+// that parses is adopted; a half-written or broken file leaves the last good injections in place. It is used by the
+// demo stack so `scripts/demo-pins.sh` can change one tool description on a running server (a live rug pull).
+func (i *Injections) Reload(path string) (bool, error) {
+	if path == "" {
+		return false, nil
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		return false, err
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.path == path && i.modTime.Equal(fi.ModTime()) && i.size == fi.Size() {
+		return false, nil
+	}
+	b, err := os.ReadFile(path) // #nosec G304 G703 -- the demo stack mounts this path read-only; it is not user input
+	if err != nil {
+		return false, err
+	}
+	next := map[string]Injection{}
+	if err := json.Unmarshal(b, &next); err != nil {
+		return false, fmt.Errorf("inject: parse %s: %w", path, err)
+	}
+	i.targets, i.path, i.modTime, i.size = next, path, fi.ModTime(), fi.Size()
+	return true, nil
 }
 
 // Write writes the injections to path for scenario setup helpers.

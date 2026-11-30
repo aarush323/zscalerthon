@@ -36,7 +36,8 @@ type testUpstream struct {
 	mu        sync.Mutex
 	sent      *jsonrpc.Message
 	resp      jsontext.Value
-	sessionID string // Mcp-Session-Id the upstream returns from initialize
+	sessionID string   // Mcp-Session-Id the upstream returns from initialize
+	pages     []string // successive tools/list answers, so a paged walk can be exercised
 }
 
 func (u *testUpstream) Send(_ context.Context, req UpstreamRequest, _ func(*jsonrpc.Message) error) (UpstreamResponse, error) {
@@ -44,6 +45,10 @@ func (u *testUpstream) Send(_ context.Context, req UpstreamRequest, _ func(*json
 	u.sent = req.Msg
 	resp := u.resp
 	session := u.sessionID
+	if len(u.pages) > 0 {
+		resp = jsontext.Value(u.pages[0])
+		u.pages = u.pages[1:]
+	}
 	u.mu.Unlock()
 	if resp == nil {
 		resp = jsontext.Value(`{"tools":[]}`)
@@ -170,9 +175,24 @@ func testSnapshot(t *testing.T) *policy.Snapshot {
 	return snap
 }
 
-type testPolicyStore struct{ snap *policy.Snapshot }
+// testPolicyStore is a policy store a test can swap, so a signed-bundle reload can be simulated without a file.
+type testPolicyStore struct {
+	mu   sync.Mutex
+	snap *policy.Snapshot
+}
 
-func (s testPolicyStore) Current() *policy.Snapshot { return s.snap }
+func (s *testPolicyStore) Current() *policy.Snapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.snap
+}
+
+// swap replaces the active snapshot (a hot reload).
+func (s *testPolicyStore) swap(snap *policy.Snapshot) {
+	s.mu.Lock()
+	s.snap = snap
+	s.mu.Unlock()
+}
 
 // fixture is a gateway wired with in-memory fakes.
 type fixture struct {
@@ -194,10 +214,10 @@ func newFixture(t *testing.T, tokens map[string]string) *fixture {
 		t.Fatal(err)
 	}
 	g := &Gateway{
-		d: Deps{Auth: f.auth, Policy: testPolicyStore{snap: testSnapshot(t)}, Audit: f.audit, Upstream: f.up, Sessions: newTestSessions(),
+		d: Deps{Auth: f.auth, Policy: &testPolicyStore{snap: testSnapshot(t)}, Audit: f.audit, Upstream: f.up, Sessions: newTestSessions(),
 			Detect: det, Decide: decide.New(decide.DefaultTables()), Now: nowFn, BrokerID: "test", CallTimeout: 5 * time.Second,
 			Log: slog.New(slog.DiscardHandler), Metrics: nopObserver{}},
-		pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(16, 4),
+		pins: newPinSet("acme"), schemas: newSchemaCache(), limits: newLimiter(16, 4),
 		sessions: newSessionTable(nowFn, 0, 0, 0),
 	}
 	f.gw, f.pins = g, g.pins
