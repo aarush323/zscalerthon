@@ -180,7 +180,9 @@ func (w *walker) blob(path string) error {
 	dec, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
 	if derr != nil {
 		if dec, derr = base64.RawStdEncoding.DecodeString(strings.TrimSpace(raw)); derr != nil {
-			return nil
+			// Not base64 at all: the Binary leaf above is the whole evidence for this blob. An unreadable blob
+			// is opaque data, not a walker failure, so this returns nil on purpose.
+			return nil //nolint:nilerr // the Binary leaf already covers the blob; undecodable content is not an error
 		}
 	}
 	if !TextLike(dec) {
