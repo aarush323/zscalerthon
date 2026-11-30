@@ -215,7 +215,7 @@ Per-detector caps (enforced through the context, PROXY D12): T0 detectors 20 ms 
 | `abuse.stepup_cap` (emitted by decide, [DECISIONS §2](DECISIONS.md) row 7) | abuse | no | "{agent} reached its limit of {n} approvals in this task." |
 | `abuse.rate`, `abuse.loop` | abuse | no | "{agent} made {n} {kind} calls in {window} (limit {limit})." |
 | `escalation.self_grant`, `escalation.cross_agent` | escalation | yes (claiming another agent's identity in arguments is impersonation; no tool in the catalogue takes an actor argument) | "{agent} is trying to change its own permissions / act as {other agent}." |
-| `integrity.tool_changed`, `integrity.tool_poisoned` | integrity | yes | "Tool {tool} changed or its description contains instructions." |
+| `integrity.tool_changed`, `integrity.tool_poisoned` | integrity | yes | "Tool {tool} changed or its description contains instructions." A definition that changed under its pin is always `tool_changed`, even when the bundle names a different hash; `pin_mismatch` is for a definition that never changed (TM-25). |
 | `integrity.pin_missing`, `integrity.pin_mismatch`, `integrity.pin_ambiguous` | integrity | yes | "Tool {tool} is not covered by a signed pin, or the signed pin names another definition." |
 | `integrity.icons_invalid` | integrity | yes | "An icon of tool {tool} is not an https: URL or a base64 non-SVG data: image." |
 | `integrity.instructions_changed` | integrity | yes | "The server instructions changed after they were pinned." |
