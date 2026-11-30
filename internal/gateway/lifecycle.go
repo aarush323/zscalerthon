@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"encoding/json/jsontext"
+	"errors"
 
 	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/decide"
@@ -73,7 +74,21 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 			key = "stdio:" + rc.in.Stream
 		}
 		if key != "" {
-			g.sessions.Store(key, &sessionInfo{principal: rc.principal, era: era, upstream: resp.SessionID})
+			si := &sessionInfo{principal: rc.principal, era: era, upstream: resp.SessionID}
+			if err := g.sessions.put(key, si); err != nil {
+				// The map is capped and idle-expiring (PROXY D15): refuse the handshake rather than grow it, and
+				// end the upstream session the broker just opened so it is not left orphaned.
+				if resp.SessionID != "" {
+					_ = g.d.Upstream.CloseSession(context.WithoutCancel(ctx), rc.principal, resp.SessionID)
+				}
+				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "session_refused"})
+				code, status := jsonrpc.CodeServerBusy, 429
+				if !errors.Is(err, errSessionTableFull) && !errors.Is(err, errSessionCapAgent) {
+					code, status = jsonrpc.CodeInvalidRequest, 400
+				}
+				_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(code, err.Error())), status, nil)
+				return
+			}
 		}
 	}
 	clean, _, _ := jsonrpc.StripReservedMeta(marshal(res), jsonrpc.ReservedMetaPrefix)

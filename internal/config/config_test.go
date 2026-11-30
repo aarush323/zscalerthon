@@ -58,14 +58,18 @@ func TestEveryMissingRequiredIsNamed(t *testing.T) {
 
 func TestRejectsBadValues(t *testing.T) {
 	cases := map[string]map[string]string{
-		"both upstreams":        {"ZT_UPSTREAM_CMD": `["acmesim"]`},
-		"cmd not json":          {"ZT_UPSTREAM_URL": "", "ZT_UPSTREAM_CMD": "acmesim --stdio"},
-		"bad url scheme":        {"ZT_UPSTREAM_URL": "file:///etc/passwd"},
-		"bad duration":          {"ZT_CALL_TIMEOUT": "soon"},
-		"timeout over budget":   {"ZT_CALL_TIMEOUT": "45s"},
-		"unknown replay mode":   {"ZT_TOKEN_REPLAY_MODE": "sometimes"},
-		"sandbox without url":   {"ZT_APPROVER": "sandbox"},
-		"unsigned without flag": {"ZT_POLICY_PUBKEY_PATH": ""},
+		"both upstreams":                {"ZT_UPSTREAM_CMD": `["acmesim"]`},
+		"cmd not json":                  {"ZT_UPSTREAM_URL": "", "ZT_UPSTREAM_CMD": "acmesim --stdio"},
+		"bad url scheme":                {"ZT_UPSTREAM_URL": "file:///etc/passwd"},
+		"bad duration":                  {"ZT_CALL_TIMEOUT": "soon"},
+		"timeout over budget":           {"ZT_CALL_TIMEOUT": "45s"},
+		"unknown replay mode":           {"ZT_TOKEN_REPLAY_MODE": "sometimes"},
+		"sandbox without url":           {"ZT_APPROVER": "sandbox"},
+		"unsigned without flag":         {"ZT_POLICY_PUBKEY_PATH": ""},
+		"per-agent sessions over total": {"ZT_MAX_SESSIONS": "4", "ZT_MAX_SESSIONS_PER_AGENT": "8"},
+		"session cap not a number":      {"ZT_MAX_SESSIONS": "many"},
+		"session ttl over a day":        {"ZT_SESSION_IDLE_TTL": "48h"},
+		"session ttl not a duration":    {"ZT_SESSION_IDLE_TTL": "often"},
 	}
 	for name, over := range cases {
 		m := minimal()
@@ -75,6 +79,28 @@ func TestRejectsBadValues(t *testing.T) {
 		if _, err := Load(env(m)); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// TestSessionTableDefaults pins the PROXY D15 bounds the broker runs with: 1,024 sessions, 16 per principal,
+// 30-minute idle TTL (THREAT_MODEL TM-33).
+func TestSessionTableDefaults(t *testing.T) {
+	c, err := Load(env(minimal()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Proxy.MaxSessions != 1024 || c.Proxy.MaxSessionsAgent != 16 || c.Proxy.SessionIdleTTL != 30*time.Minute {
+		t.Fatalf("session bounds: %d / %d / %v", c.Proxy.MaxSessions, c.Proxy.MaxSessionsAgent, c.Proxy.SessionIdleTTL)
+	}
+	m := minimal()
+	m["ZT_MAX_SESSIONS"] = "64"
+	m["ZT_MAX_SESSIONS_PER_AGENT"] = "4"
+	m["ZT_SESSION_IDLE_TTL"] = "5m"
+	if c, err = Load(env(m)); err != nil {
+		t.Fatal(err)
+	}
+	if c.Proxy.MaxSessions != 64 || c.Proxy.MaxSessionsAgent != 4 || c.Proxy.SessionIdleTTL != 5*time.Minute {
+		t.Fatalf("session bounds from env: %d / %d / %v", c.Proxy.MaxSessions, c.Proxy.MaxSessionsAgent, c.Proxy.SessionIdleTTL)
 	}
 }
 

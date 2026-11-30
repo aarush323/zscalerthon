@@ -135,6 +135,8 @@ func run() error {
 		Auth: verifier, Policy: store, Detect: det, Decide: decide.New(tables), Sessions: sessions, Audit: auditor,
 		Upstream: up, Approver: approver, Quarantine: quar, Log: log, BrokerID: brokerID, CallTimeout: cfg.Proxy.CallTimeout,
 		MaxInflight: cfg.Proxy.MaxInflight, MaxInflightPerAgent: cfg.Proxy.MaxInflightAgent,
+		MaxSessions: cfg.Proxy.MaxSessions, MaxSessionsPerPrincipal: cfg.Proxy.MaxSessionsAgent,
+		SessionIdleTTL:      cfg.Proxy.SessionIdleTTL,
 		IncludeRedactedArgs: cfg.Audit.IncludeRedactedArgs,
 		Artefacts:           stack.Digests, Tracer: tracing.Tracer, Metrics: metrics, Purify: cfg.Detect.Purify,
 	})

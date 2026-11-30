@@ -90,16 +90,20 @@ type Deps struct {
 	IncludeRedactedArgs bool
 	// MaxInflight and MaxInflightPerAgent cap tool calls in flight (THREAT_MODEL TM-31); 0 means 256 and 32.
 	MaxInflight, MaxInflightPerAgent int
+	// MaxSessions, MaxSessionsPerPrincipal and SessionIdleTTL bound the downstream session map (THREAT_MODEL
+	// TM-33, PROXY D15); 0 means 1024, 16 and 30 minutes.
+	MaxSessions, MaxSessionsPerPrincipal int
+	SessionIdleTTL                       time.Duration
 }
 
 // Gateway runs the pipeline. Safe for concurrent use.
 type Gateway struct {
 	d        Deps
 	pins     *PinSet
-	schemas  *schemaCache // compiled input/output schemas of pinned tools (THREAT_MODEL TM-18, TM-05)
-	limits   *limiter     // tool calls in flight, globally and per agent (THREAT_MODEL TM-31)
-	flagged  flaggedSet   // destinations named in poisoned tool definitions and server instructions (all scopes)
-	sessions sync.Map     // downstream session key -> *sessionInfo (stateful era)
+	schemas  *schemaCache  // compiled input/output schemas of pinned tools (THREAT_MODEL TM-18, TM-05)
+	limits   *limiter      // tool calls in flight, globally and per agent (THREAT_MODEL TM-31)
+	flagged  flaggedSet    // destinations named in poisoned tool definitions and server instructions (all scopes)
+	sessions *sessionTable // downstream session key -> sessionInfo, capped and idle-expiring (stateful era)
 	counter  atomic.Uint64
 	inflight sync.Map // upstream request id string -> context.CancelFunc
 	byClient sync.Map // stream/session + client id -> upstream id string (for notifications/cancelled)
@@ -109,7 +113,8 @@ type Gateway struct {
 type sessionInfo struct {
 	principal core.Principal
 	era       core.Era
-	upstream  string // upstream Mcp-Session-Id
+	upstream  string    // upstream Mcp-Session-Id
+	lastSeen  time.Time // last use, for the idle TTL (PROXY D15)
 }
 
 // New builds a gateway.
@@ -126,7 +131,8 @@ func New(d Deps) *Gateway {
 	if d.Metrics == nil {
 		d.Metrics = nopObserver{}
 	}
-	return &Gateway{d: d, pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(d.MaxInflight, d.MaxInflightPerAgent), tracing: d.Tracer != nil}
+	return &Gateway{d: d, pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(d.MaxInflight, d.MaxInflightPerAgent),
+		sessions: newSessionTable(d.Now, d.MaxSessions, d.MaxSessionsPerPrincipal, d.SessionIdleTTL), tracing: d.Tracer != nil}
 }
 
 // Ready reports whether the gateway can serve (PROXY D17); the admin server calls it.
@@ -269,6 +275,6 @@ func (g *Gateway) deleteSession(ctx context.Context, in Inbound, out Responder) 
 		return
 	}
 	_ = g.d.Upstream.CloseSession(ctx, si.principal, si.upstream)
-	g.sessions.Delete(streamKey(in))
+	g.sessions.delete(streamKey(in))
 	_ = out.Reply(nil, 200, nil)
 }
