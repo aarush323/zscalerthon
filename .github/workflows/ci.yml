@@ -10,11 +10,22 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: format, vet, race tests, import rules
-        run: make check
+      # Cheap and fast: fail on a broken build or an unformatted file before spending time on the heavier steps.
+      - name: format and vet
+        run: |
+          make fmt-check
+          go vet ./...
+      # Lint before tests so a finding blocks the run early; the test step is the slowest.
       - name: lint
         uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.15.0
+          args: --timeout=5m
+      # Race tests after lint: this is the long pole, so it runs last of the Go checks.
+      - name: race tests
+        run: make race
+      # Vulnerabilities last: the scan needs the same module graph the tests just resolved.
       - name: vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...
