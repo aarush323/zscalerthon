@@ -167,6 +167,12 @@ Raw material for the proposal (5 pages), the evaluation report, the video and th
 - **Ours:** adding Prompt Guard 2 to the B8 bench first left attack success unchanged (0.75%) and raised false blocks from 1.4% to 8.7%, from timeouts on large log results and from quoted speech. Now a classifier timeout falls back to the deterministic verdict plus the untrusted flag, and text whose instructions sit only inside quotes has its fused score halved. With those changes the full ML stack measures 0.75% attack success, 1.4% false blocks (0% with the scripted approver; the remainder are step-ups the deny-all approver refuses) and 89 poison-stage catches (61 without ML). The action stage (policy, taint, flagged destinations) stays the wording-independent gate. [PROXY D14](../techspec/PROXY.md), [DETECT §5.5](../techspec/DETECT.md)
 - **Status:** built.
 
+
+### L36. Parity gates caught a tokenizer bug the leaderboard numbers hid
+- **Others:** guardrails embed a classifier and report its paper accuracy; few check that the runtime tokenizer matches the one the model was trained with.
+- **Ours:** a Colab parity gate (same pinned model, same chunking, reference tokenizer) refused to trust 0.93-off scores and traced them to Hugot's Go SentencePiece tokenizer. We replaced Prompt Guard 2 with our own fine-tuned bge-small-en-v1.5 (WordPiece, exact Go/Python parity), which raised untouched held-out detection from 96.1% to 98.7% at the same attack success, and we recorded that it missed our pre-registered false-block rule by one case of 470. [DETECT §5.3](../techspec/DETECT.md)
+- **Status:** built and shipped in the image.
+
 ## Audit
 
 ### L20. Signed C2SP checkpoints + offline witness (vs plain hash chains)

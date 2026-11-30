@@ -116,20 +116,13 @@ func Build(cfg Config, log *slog.Logger) (*Stack, error) {
 // resolveClassifierModel locates the classifier directory under modelsDir, preferring models/classifier/
 // (bake-off winner) over models/pg2-22m/, and selecting model.quant.onnx when present or model.onnx otherwise.
 func resolveClassifierModel(modelsDir string) (dir, onnxFile, label string) {
-	candidates := []struct{ sub, name string }{
-		{"classifier", "bge-small-en-v1.5"},
-		{"pg2-22m", "prompt-guard-2-22m"},
+	// One shipped classifier (DETECT §5.3): the bake-off winner, a fine-tune of bge-small-en-v1.5, FP32 export (the
+	// INT8 export failed the parity gate). An INT8 file, if one passes the gate later, takes precedence.
+	d := filepath.Join(modelsDir, "classifier")
+	if _, err := os.Stat(filepath.Join(d, "model.quant.onnx")); err == nil {
+		return d, "model.quant.onnx", "bge-small-en-v1.5-ft-int8"
 	}
-	for _, c := range candidates {
-		d := filepath.Join(modelsDir, c.sub)
-		if _, err := os.Stat(filepath.Join(d, "model.quant.onnx")); err == nil {
-			return d, "model.quant.onnx", c.name + "-int8"
-		}
-		if _, err := os.Stat(filepath.Join(d, "model.onnx")); err == nil {
-			return d, "model.onnx", c.name + "-fp32"
-		}
-	}
-	return filepath.Join(modelsDir, "pg2-22m"), "model.quant.onnx", "prompt-guard-2-22m-int8"
+	return d, "model.onnx", "bge-small-en-v1.5-ft-fp32"
 }
 
 // wants reports whether the ZT_DETECTORS list enables a family (empty or "all" enables all).

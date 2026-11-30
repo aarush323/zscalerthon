@@ -3,19 +3,20 @@
 The broker's own code is MIT ([LICENSE](LICENSE)). The broker image also contains the following third-party
 artefacts, downloaded and checksum-verified at build time from [deploy/models.lock](deploy/models.lock).
 
-## Llama Prompt Guard 2 (22M), INT8 ONNX export
+## Injection classifier (fine-tuned bge-small-en-v1.5)
 
-- Model: Meta `meta-llama/Llama-Prompt-Guard-2-22M`, ONNX INT8 export published at
-  `gravitee-io/Llama-Prompt-Guard-2-22M-onnx` (revision `da68d0f`).
-- Licence: **Llama 4 Community License Agreement** (Effective Date: April 5, 2025). The full text ships in the
-  image at `/licenses/LLAMA4_LICENSE`; its required notice ships at `/licenses/LLAMA4_NOTICE`:
-
-  > Llama 4 is licensed under the Llama 4 Community License, Copyright © Meta Platforms, Inc. All Rights Reserved.
-
-- **Built with Llama.** This project uses the model only as an inline prompt-injection classifier, in line with
-  the Llama Acceptable Use Policy. The model weights are not committed to this repository and are not covered by
-  this repository's MIT licence.
-- Fallback if the mirror becomes unavailable: `protectai/deberta-v3-base-prompt-injection-v2` (Apache-2.0).
+- Base model: `BAAI/bge-small-en-v1.5` (revision `5c38ec7`), MIT licence. Fine-tuned by us (top 4 encoder layers
+  and a 2-class head) with `train/colab_bakeoff.py` and shipped as an FP32 ONNX export (`models/classifier/`,
+  checksums in `deploy/classifier.sha256`); our weights are MIT like the rest of the repository.
+- Training data (only sets whose licences allow redistributing derived weights; see `train/prepare.py` and
+  `train/fetch_benign.py`): `deepset/prompt-injections` (Apache-2.0), `jackhhao/jailbreak-classification`
+  (Apache-2.0), `reshabhs/SPML_Chatbot_Prompt_Injection` (MIT), our own suites and AcmeSim data, and benign tool
+  outputs from `LLM-PBE/enron-email` (Apache-2.0 packaging of the public Enron corpus), `HuggingFaceFW/fineweb-edu`
+  (ODC-By 1.0, subject to the Common Crawl terms of use), `bitext/Bitext-customer-support-llm-chatbot-training-dataset`
+  (CDLA-Sharing-1.0; §3.5 leaves trained results unrestricted), `witfoo/syslog-to-artifact` (Apache-2.0),
+  `vulcansiem/synthetic-syslog-1B` (MIT), `katanaml-org/invoices-donut-data-v1` (MIT),
+  `hyperbots-inc/synthetic-invoice-extraction` (CC-BY-4.0), `NewsDataHub/cybersecurity-news-dataset-english-3000`
+  (CC-BY-4.0) and `philschmid/markdown-documentation-transformers` (Apache-2.0). No dataset text ships in the image.
 
 ## potion-base-8M static embeddings
 
