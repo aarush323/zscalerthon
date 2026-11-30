@@ -213,9 +213,9 @@ func (g *Gateway) finishRefused(ctx context.Context, c *call, out Responder) {
 func (g *Gateway) auditTool(c *call) *core.AuditTool {
 	t := &core.AuditTool{Name: c.p.Name, Effect: c.facts.Effect, Class: c.facts.Class, ArgsSHA256: sha(c.p.Arguments), ArgsShape: argsShape(c.p.Arguments)}
 	if g.d.IncludeRedactedArgs {
-		redact := func(string) string { return "" }
+		redact := func(string, string) string { return "" }
 		if g.d.Detect != nil {
-			redact = g.d.Detect.Redact
+			redact = g.d.Detect.RedactKeyed
 		}
 		t.ArgsRedacted = argsPreview(c.p.Arguments, redact)
 	}

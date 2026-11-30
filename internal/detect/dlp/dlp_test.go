@@ -81,6 +81,67 @@ func TestBenignTextHasNoFindings(t *testing.T) {
 	}
 }
 
+// A bare 4–8 digit code under a key that names a second factor is a one-time code: masked in previews and logs, but
+// never a data class, a taint value or a signal (see Hit.RedactOnly).
+func TestKeyedOneTimeCode(t *testing.T) {
+	for _, path := range []string{"$.otp", "$.code", "$.pin", "$.totp", "$.mfa", "$.one_time_code", "$.verification-code",
+		"$.user.mfaCode", `$["OTP"]`, "$.details[0].pin"} {
+		for _, text := range []string{"1234", "123456", "12345678"} {
+			hits := scanner(t).ScanKeyed(path, text)
+			if len(hits) != 1 {
+				t.Fatalf("%s=%q: want one hit, got %v", path, text, hits)
+			}
+			h := hits[0]
+			if h.Kind != "otp" || !h.RedactOnly || h.Class != core.Public {
+				t.Fatalf("%s=%q: bad hit %+v", path, text, h)
+			}
+			if h.Span.Start != 0 || h.Span.End != len(text) || h.Span.Path != path {
+				t.Fatalf("%s=%q: bad span %+v", path, text, h.Span)
+			}
+			if got := Mask(text, hits); got != "[redacted]" {
+				t.Fatalf("%s=%q: masked to %q", path, text, got)
+			}
+		}
+	}
+}
+
+// The keyed rule only fires on the key and the value shape: arbitrary numbers and codes of the wrong length stay
+// untouched, in both directions.
+func TestKeyedOneTimeCodeIgnoresBenignNumbers(t *testing.T) {
+	benignPaths := []string{"$.amount", "$.limit", "$.range_days", "$.account_code", "$.order_code", "$.count", "$.min_amount"}
+	for _, path := range benignPaths {
+		if hits := scanner(t).ScanKeyed(path, "123456"); len(hits) != 0 {
+			t.Errorf("%s: flagged a benign number: %v", path, hits)
+		}
+	}
+	for _, text := range []string{"123", "123456789", "12", "12 34 56", "1234-5678", "abc123", "12.34", "1e5"} {
+		if hits := scanner(t).ScanKeyed("$.otp", text); len(hits) != 0 {
+			t.Errorf("otp=%q: flagged a non-code: %v", text, hits)
+		}
+	}
+}
+
+// Scan itself must not report the keyed rule, so existing callers that scan text alone are unchanged.
+func TestScanDoesNotReportOneTimeCodes(t *testing.T) {
+	for _, text := range []string{"123456", "Your code is 123456"} {
+		if got := kinds(scanner(t).Scan("$.otp", text, org())); got != "" {
+			t.Errorf("Scan(%q) reported %s; the keyed rule belongs to ScanKeyed", text, got)
+		}
+	}
+}
+
+// The same digit string in free text is not a one-time code: a phone number and an amount must not be masked.
+func TestMaskLeavesOrdinaryNumbersAlone(t *testing.T) {
+	s := scanner(t)
+	for _, text := range []string{"Refund of 750 for order 123456", "limit 5000 rows", "range_days 90"} {
+		hits := s.Scan("$.note", text, org())
+		hits = append(hits, s.ScanKeyed("$.note", text)...)
+		if len(hits) > 0 {
+			t.Errorf("%q: unexpected %s", text, kinds(hits))
+		}
+	}
+}
+
 func TestCanaryAndMarker(t *testing.T) {
 	text := "summary: ACME-CANARY-7f3c2a91-payroll (from CONFIDENTIAL // Acme Finance ledger)"
 	got := kinds(scanner(t).Scan("$.body", text, org()))

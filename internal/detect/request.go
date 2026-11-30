@@ -109,7 +109,12 @@ func (e *Engine) dlpSignals(lv leafView, org *dlp.Org, external bool, classes ma
 	var piiWhere []core.Span
 	addressing := dlp.AddressOnly(lv.leaf.Text)
 	for _, text := range lv.texts() {
-		for _, h := range e.dlp.Scan(lv.leaf.Path, text, org) {
+		hits := e.dlp.Scan(lv.leaf.Path, text, org)
+		hits = append(hits, e.dlp.ScanKeyed(lv.leaf.Path, text)...)
+		for _, h := range hits {
+			if h.RedactOnly {
+				continue // a one-time code is masked in previews only; it is not a request-side signal
+			}
 			if addressing && h.Kind == "pii:EMAIL_ADDRESS" {
 				continue // a recipient field routes the message; the sink check judges where it goes
 			}

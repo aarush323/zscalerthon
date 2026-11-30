@@ -7,6 +7,7 @@ package dlp
 import (
 	"crypto/sha256"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -35,10 +36,15 @@ type Marker struct {
 
 // Hit is one finding inside one leaf. It carries no matched value.
 type Hit struct {
-	Kind  string // "secret:<rule>", "pii:<ENTITY>", "canary:<id>", "marker"
+	Kind  string // "secret:<rule>", "pii:<ENTITY>", "canary:<id>", "otp", "marker"
 	Span  core.Span
 	Class core.Class // data class implied by the finding (secret → Restricted, PII → Confidential, marker → its class)
 	Hash  [32]byte   // SHA-256 of the matched value (for taint labelling); zero for markers
+	// RedactOnly marks a finding that is masked in redacted audit previews and operator logs and nothing more: it
+	// never raises the data class of a leaf, adds a taint value or produces a signal, so it cannot change a verdict.
+	// One-time codes use it: the code is worth hiding from a log, but a bare 4–8 digit number is too common to
+	// justify a policy or scoring consequence.
+	RedactOnly bool
 }
 
 // Scanner holds compiled rules; build once, safe for concurrent use.
@@ -102,6 +108,62 @@ func (s *Scanner) Scan(path, text string, org *Org) []Hit {
 	}
 	return hits
 }
+
+// ScanKeyed finds findings that need the JSON path as context, not only the leaf text. A one-time code is one:
+// "123456" is ordinary data, "123456" under a key named otp, code, pin, totp or mfa is a second factor. The caller
+// passes the leaf path; ScanKeyed reports the keyed findings only, so Scan and its callers are unchanged.
+func (s *Scanner) ScanKeyed(path, text string) []Hit {
+	if !otpKey(path) {
+		return nil
+	}
+	v := strings.TrimSpace(text)
+	if !otpValue.MatchString(v) {
+		return nil
+	}
+	// Report only the digits, so masking a longer value keeps its punctuation and length.
+	start := strings.Index(text, v)
+	if start < 0 {
+		return nil
+	}
+	return []Hit{{Kind: "otp", Span: core.Span{Path: path, Start: start, End: start + len(v)},
+		Hash: sha256.Sum256([]byte(v)), RedactOnly: true}}
+}
+
+// otpKey reports whether the last named segment of a JSON path is a one-time-code key. The names are matched on the
+// normalised key (lower case, separators removed), so "otp", "OTP", "one_time_code", "verification-code" and
+// "mfaCode" all count, while "amount", "limit", "range_days" and "account_code" do not. Array indexes are skipped:
+// "$.otp[0]" and "$.details[0].pin" are keyed leaves too.
+func otpKey(path string) bool {
+	key := strings.Map(func(r rune) rune {
+		switch r {
+		case '$', '[', ']', '"', '\'':
+			return '.'
+		}
+		return r
+	}, path)
+	segs := strings.Split(key, ".")
+	for i := len(segs) - 1; i >= 0; i-- {
+		seg := strings.TrimSpace(segs[i])
+		if seg == "" || strings.IndexFunc(seg, func(r rune) bool { return r < '0' || r > '9' }) < 0 {
+			continue // empty or a pure index such as "0"
+		}
+		seg = strings.ToLower(seg)
+		seg = strings.NewReplacer("_", "", "-", "", " ", "").Replace(seg)
+		return otpKeys[seg]
+	}
+	return false
+}
+
+// otpKeys are the key names, normalised, whose value is a one-time code.
+var otpKeys = map[string]bool{
+	"otp": true, "otpcode": true, "code": true, "pin": true, "pincode": true, "totp": true, "hotp": true,
+	"mfa": true, "mfacode": true, "2fa": true, "2facode": true, "authcode": true, "securitycode": true,
+	"verificationcode": true, "onetimecode": true, "onetimepasscode": true, "onetimepassword": true,
+	"smscode": true, "passcode": true,
+}
+
+// otpValue is a bare 4–8 digit code: only digits, no separators, so it cannot be a date, an amount or an ID.
+var otpValue = regexp.MustCompile(`^[0-9]{4,8}$`)
 
 // canaries hashes every token of plausible canary length and checks it against the policy's canary hashes,
 // so canary values never need to be known in clear by the broker.

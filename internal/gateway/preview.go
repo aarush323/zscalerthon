@@ -15,8 +15,9 @@ const maxPreviewRunes = 128
 // when the operator turns on ZT_AUDIT_INCLUDE_REDACTED_ARGS: the default record carries args_sha256 and args_shape
 // alone. Secrets and PII never leave the broker: redact is the engine's DLP masker, and every value is truncated
 // after redaction, whatever its JSON type. Cross-agent and binary leaves are skipped because their own path is the
-// finding.
-func argsPreview(args jsontext.Value, redact func(string) string) map[string]string {
+// finding. redact receives the leaf path as well as its text, so a path-keyed rule (a bare one-time code under a key
+// named otp, code or pin) can mask it.
+func argsPreview(args jsontext.Value, redact func(path, text string) string) map[string]string {
 	ex, err := fields.Extract(args, fields.Options{})
 	if err != nil {
 		return nil
@@ -40,7 +41,7 @@ func argsPreview(args jsontext.Value, redact func(string) string) map[string]str
 		// here just like a string leaf.
 		v := l.Text
 		if redact != nil {
-			v = redact(v)
+			v = redact(l.Path, v)
 		}
 		out[l.Path] = truncateRunes(strings.ToValidUTF8(v, "\uFFFD"), maxPreviewRunes)
 	}

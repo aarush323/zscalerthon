@@ -96,7 +96,9 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 		}
 		labelTexts = append(labelTexts, lv.leaf.Text)
 		if e.enabled("dlp") && e.dlp != nil {
-			for _, h := range e.dlp.Scan(lv.leaf.Path, lv.leaf.Text, org) {
+			hits := e.dlp.Scan(lv.leaf.Path, lv.leaf.Text, org)
+			hits = append(hits, e.dlp.ScanKeyed(lv.leaf.Path, lv.leaf.Text)...)
+			for _, h := range hits {
 				labelClass = max(labelClass, h.Class)
 				if strings.HasPrefix(h.Kind, "secret:") {
 					out.HasSecrets = true
@@ -105,7 +107,9 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 						out.SecretValues[outer] = append(out.SecretValues[outer], v)
 					}
 				}
-				if v := spanText(lv.leaf.Text, h.Span); v != "" && h.Kind != "marker" {
+				// A redact-only hit (a one-time code) is masked in previews and logs but must not reach the taint
+				// ledger: a bare 4–8 digit value matches half the result's numbers and would label them all.
+				if v := spanText(lv.leaf.Text, h.Span); v != "" && h.Kind != "marker" && !h.RedactOnly {
 					labelTexts = append(labelTexts, v)
 				}
 			}
