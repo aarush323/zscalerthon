@@ -88,8 +88,10 @@ def main() -> None:
                 k += 1
             print(f"{source}: {k} rows ({use})")
             n += k
+        # ASB is not used: a retrain with these rows taught the classifier that tool-use phrasing ("…by using the X
+        # tool") is an attack, and it hid benign tools as poisoned (19% false blocks on benign-real; DETECT §5.3).
         k = 0
-        for text in asb_rows() or []:
+        for text in []:
             out.write(json.dumps({"text": text, "label": 1, "source": "agiresearch/ASB", "use": "train"}, ensure_ascii=False) + "\n")
             k += 1
         print(f"agiresearch/ASB: {k} rows (train)")
