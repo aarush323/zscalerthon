@@ -5,7 +5,7 @@ Techfest IIT Bombay × Zscaler, ZeroTrust AI. Everything the submission contains
 | Deliverable | Where |
 |---|---|
 | Technical proposal (≤ 5 pages) | `writeup/PROPOSAL.md` (PDF export in the Drive folder) |
-| Architecture diagram | `writeup/architecture.png`; live, interactive version in the console under Architecture |
+| Architecture diagram | `writeup/architecture.png` and `.svg` (data path), `writeup/architecture-trust-boundaries.png` and `.svg` (trust boundaries and control plane), `writeup/architecture-slides-16x9.png` (slides), `writeup/architecture.pdf` (one page). Source of truth: `writeup/diagram/arch.py` → `arcus-architecture.drawio`. Live version in the console under Architecture. |
 | Security evaluation report (≤ 5 pages) | `writeup/EVAL_REPORT.md` |
 | Threat model and coverage | `techspec/THREAT_MODEL.md` (42 threats, OWASP LLM 2025, OWASP Agentic, MITRE ATLAS) |
 | Per-agent least-privilege policy | `policy/acme.yaml`, tests in `policy/tests/` |

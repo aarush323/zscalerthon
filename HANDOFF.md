@@ -10,9 +10,11 @@ Written 2026-11-30 for whoever picks this up next (friend, teammate, or a fresh 
 - All **9 threat-model controls that were not built** on 2026-11-30 are now implemented and tested, and the next
   passes closed six more partial controls (TM-28 P1, TM-33 P1, TM-36 P1, TM-34 P1, TM-41 P1, TM-41 S2). The
   catalogue is **132 built / 145, 13 partial, 0 not built** (`techspec/THREAT_MODEL.md` §Coverage summary).
-- The architecture diagram (`writeup/architecture.png` / `.svg`, source `writeup/diagram/arch.py` →
-  `arcus-architecture.drawio`) was regenerated and now names schema validation, blob decoding, redaction and
-  redacted audit args.
+- The architecture figures come from one source, `writeup/diagram/arch.py` → `arcus-architecture.drawio`, which now
+  has three pages: the data path with the controls overlaid, the trust boundaries and control plane, and a 16:9 slide.
+  Generated files: `writeup/architecture.{png,svg}`, `writeup/architecture-trust-boundaries.{png,svg}`,
+  `writeup/architecture-slides-16x9.png` and `writeup/architecture.pdf` (one page). The console Architecture tab
+  repeats the same labels; `techspec/THREAT_MODEL.md` §1.3 lists the same five boundaries.
 - The remaining work is **not** a rewrite: it is (a) submission artefacts, (b) closing the 13 partial controls,
   (c) ML quality on the public email/web/log channels, and (d) polish/demo. `TODO.md` has all of it with file
   pointers.

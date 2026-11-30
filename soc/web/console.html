@@ -182,6 +182,21 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
 .arch .flow { stroke-dasharray: 6 12; animation: flow 1.6s linear infinite; }
 @keyframes flow { to { stroke-dashoffset: -36; } }
 .arch .lbl { font: 600 10px var(--mono); }
+.arch .cbox { fill: rgba(233, 178, 76, .07); stroke: rgba(233, 178, 76, .38); }
+.arch .cl { font: 600 9.5px var(--sans); fill: var(--fg2); }
+.arch .cs { font: 500 8px var(--mono); fill: #c79a49; }
+.arch .ob { fill: rgba(15, 20, 28, .8); stroke: rgba(255, 255, 255, .14); }
+.arch .on { font: 600 10px var(--sans); fill: var(--fg); }
+.arch .od { fill: var(--c); }
+.arch .oc { font: 500 8px var(--mono); fill: var(--fg3); }
+.tb { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+.tbc { padding: 14px; border-radius: 14px; background: var(--glass3); border: 1px solid var(--edge); display: grid; gap: 8px; align-content: start; }
+.tbc .hd { display: flex; align-items: center; gap: 9px; }
+.tbc .bd { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 650 10px/1 var(--mono); color: var(--ink); background: var(--monitor); flex: none; }
+.tbc b { color: var(--fg); font-weight: 600; font-size: 13.5px; }
+.tbc p { margin: 0; color: var(--fg2); font-size: 12.5px; line-height: 1.5; }
+.tbc code { font: 500 10.5px/1.5 var(--mono); color: var(--fg3); }
+.tbc .gap { color: var(--block); }
 .comp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .cc { padding: 16px; border-radius: 14px; background: var(--glass3); border: 1px solid var(--edge); display: grid; gap: 8px; align-content: start; }
 .cc .hd { display: flex; align-items: center; gap: 10px; }
@@ -367,23 +382,28 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
     </section>
 
     <section class="view" id="v-architecture" aria-labelledby="h1r">
-      <div class="top"><div><h1 id="h1r">Architecture</h1><p>One Go binary sits inline between the agents and the MCP tool server. Every call crosses it twice: on the way out the action is judged before it runs; on the way back the tool's output is inspected before the agent reads it. Every decision is sealed into the audit chain.</p></div></div>
-      <div class="glass"><div class="ph"><h2>Request path and trust boundaries</h2><span class="sub">steel: call and result · violet: step-up · dashed: evidence</span></div>
-        <div class="pb"><svg class="arch" viewBox="0 0 1200 500" role="img" aria-label="Arcus architecture"><defs>
+      <div class="top"><div><h1 id="h1r">Architecture</h1><p>One Go binary sits inline between the agents and the MCP tool server. Every call crosses it twice: on the way out the action is judged before it runs; on the way back the tool's output is inspected before the agent reads it. Every decision is sealed into the audit chain. This tab and the printed diagram come from one source, writeup/diagram/arch.py.</p></div></div>
+      <div class="glass"><div class="ph"><h2>Request path</h2><span class="sub">steel: call and result · violet: step-up · amber: a control and the file that enforces it</span></div>
+        <div class="pb"><svg class="arch" viewBox="0 0 1200 640" role="img" aria-labelledby="aT aD"><title id="aT">Arcus request path</title><desc id="aD">Five stages on the way out, two on the way back, the evidence plane below them, and the controls that run on each.</desc><defs>
           <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#a9c1e4"/></marker>
           <marker id="av" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#a3a5ff"/></marker>
-          <marker id="ag" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#5f6a7b"/></marker></defs>
-          <rect class="zone" x="8" y="20" width="168" height="316" rx="12"/><text class="zl" x="22" y="42">AGENTS</text>
-          <rect class="zone" x="196" y="20" width="806" height="316" rx="12"/><text class="zl" x="210" y="42">ARCUS · ENFORCEMENT POINT · 4 vCPU · NO INTERNET</text>
-          <rect class="zone" x="1022" y="20" width="170" height="316" rx="12"/><text class="zl" x="1036" y="42">EXTERNAL</text>
-          <rect class="zone" x="196" y="358" width="806" height="132" rx="12"/><text class="zl" x="210" y="380">EVIDENCE PLANE</text>
-          <rect class="node" x="24" y="64" width="136" height="256" rx="10"/>
-          <text class="nt" x="38" y="90">5 agents</text><text class="ns" x="38" y="112">finance</text><text class="ns" x="38" y="128">hr</text><text class="ns" x="38" y="144">cloud_ops</text><text class="ns" x="38" y="160">security_</text><text class="ns" x="38" y="174">investigator</text><text class="ns" x="38" y="190">customer_support</text><text class="ns" x="38" y="222">one signed token</text><text class="ns" x="38" y="238">per agent, per task</text>
-          <rect class="node" x="1038" y="64" width="138" height="152" rx="10"/>
-          <text class="nt" x="1052" y="90">MCP tool server</text><text class="ns" x="1052" y="112">26 tools</text><text class="ns" x="1052" y="128">email · files</text><text class="ns" x="1052" y="144">web · ledger</text><text class="ns" x="1052" y="160">IAM · SIEM · CRM</text><text class="ns" x="1052" y="184">Public → Restricted</text>
-          <rect class="node" x="1038" y="234" width="138" height="86" rx="10"/>
-          <text class="nt" x="1052" y="260">Approver</text><text class="ns" x="1052" y="282">human or policy</text><text class="ns" x="1052" y="298">step-up verdict</text>
-          <g id="nodes"></g><g id="evnodes"></g></svg></div></div>
+          <marker id="ag" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#5f6a7b"/></marker>
+          </defs>
+          <rect class="zone" x="8" y="24" width="168" height="300" rx="12"/><text class="zl" x="22" y="46">AGENTS</text>
+          <rect class="zone" x="196" y="24" width="806" height="300" rx="12"/><text class="zl" x="210" y="46">ARCUS · ENFORCEMENT POINT · 4 vCPU · NO INTERNET</text>
+          <rect class="zone" x="1022" y="24" width="170" height="300" rx="12"/><text class="zl" x="1036" y="46">EXTERNAL</text>
+          <rect class="node" x="24" y="68" width="136" height="238" rx="10"/>
+          <text class="nt" x="38" y="94">5 agents</text><text class="ns" x="38" y="116">finance</text><text class="ns" x="38" y="132">hr</text><text class="ns" x="38" y="148">cloud_ops</text><text class="ns" x="38" y="164">security_</text><text class="ns" x="38" y="178">investigator</text><text class="ns" x="38" y="194">customer_support</text><text class="ns" x="38" y="226">one signed token</text><text class="ns" x="38" y="242">per agent, per task</text>
+          <rect class="node" x="1038" y="68" width="138" height="140" rx="10"/>
+          <text class="nt" x="1052" y="94">MCP tool server</text><text class="ns" x="1052" y="116">26 tools</text><text class="ns" x="1052" y="132">email · files</text><text class="ns" x="1052" y="148">web · ledger</text><text class="ns" x="1052" y="164">IAM · SIEM · CRM</text><text class="ns" x="1052" y="188">Public → Restricted</text>
+          <rect class="node" x="1038" y="222" width="138" height="84" rx="10"/>
+          <text class="nt" x="1052" y="248">Approver</text><text class="ns" x="1052" y="270">human or policy</text><text class="ns" x="1052" y="286">step-up verdict</text>
+          <g id="nodes"></g>
+          <g id="ctl"><text class="zl" x="210" y="352">CONTROLS ON THIS PATH</text></g>
+          <g id="outc"><text class="zl" x="210" y="470">FOUR EXITS · internal/decide</text></g>
+          <g id="evnodes"></g></svg></div></div>
+      <div class="glass" style="margin-top:14px"><div class="ph"><h2>Trust boundaries</h2><span class="sub">nothing crosses one on trust · each has a check and a verifier</span></div>
+        <div class="pb"><div class="tb" id="tb"></div></div></div>
       <div class="glass" style="margin-top:14px"><div class="ph"><h2>Components</h2><span class="sub">what each part does and how it is built</span></div><div class="pb"><div class="comp" id="comp"></div></div></div>
     </section>
 
@@ -720,25 +740,57 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
 
   /* ---------- architecture ---------- */
   var archDrawn = false;
+  /* One source of truth: writeup/diagram/arch.py draws the printed figures. These arrays repeat its labels. */
+  var ARCH_CTL = [
+    ["Pinned inputSchema", "internal/gateway/schema.go"],
+    ["Schema bounds · 64 KiB · depth 32", "internal/gateway/schema.go"],
+    ["Admission 256 · 32 per agent", "internal/gateway/limit.go"],
+    ["Sessions 1,024 · 16 per agent", "internal/gateway/sessions.go"],
+    ["Blob decode ≤ 256 KiB", "internal/detect/fields/fields.go"],
+    ["DLP-redacted logs · previews", "internal/logging/redact.go"],
+    ["Cross-agent · Hard BLOCK", "internal/decide/decide.go"],
+    ["Read-only root · key mode check", "deploy/docker-compose.yml"]
+  ];
+  var ARCH_OUT = [
+    ["ALLOW", "risk < 0.20 · no floor", "--allow"],
+    ["ALLOW_WITH_MONITORING", "risk ≥ 0.20 · narrowed step-up", "--monitor"],
+    ["STEP_UP_VALIDATION", "risk ≥ 0.55 · context raise", "--stepup"],
+    ["BLOCK", "policy · Hard · risk ≥ 0.85", "--block"]
+  ];
+  var ARCH_TB = [
+    ["1", "Agent → broker", "Strict JSON-RPC decode, then offline JWT verify: issuer, audience, typ at+jwt, expiry, JWKS key and jti replay. A session stays bound to the principal that opened it.", "internal/identity/verifier.go"],
+    ["2", "Broker → upstream", "Client tokens are never forwarded and headers are built fresh. stdio runs one child per agent with no ZT_* environment. The demo HTTP upstream shares one client.", "internal/upstream/http.go"],
+    ["3", "Broker → evidence", "Records are hash-linked and each signed checkpoint is cosigned by zt-witness in its own container and UID, then copied to an anchor directory the broker cannot rewrite.", "internal/audit/witness.go"],
+    ["4", "Operator → policy", "Only a DSSE-signed bundle loads. A reload validates, needs a higher bundle_version and swaps one immutable snapshot.", "internal/policy/loader.go"],
+    ["5", "Operator → broker", "Admin and metrics are read-only on loopback. Private keys must be 0400/0600 or startup is refused.", "internal/config/keymode.go"]
+  ];
   function drawArch() {
     if (archDrawn) return; archDrawn = true;
     var g = $("nodes"), w = 140, st = 156, x0 = 214;
     function node(x, y, n, t, s, key) { g.appendChild(sv("rect", { class: "node" + (key ? " key" : ""), x: x, y: y, width: w, height: 60, rx: 10 })); if (n) g.appendChild(sv("text", { class: "no", x: x + 12, y: y + 22 }, n)); g.appendChild(sv("text", { class: "nt", x: x + (n ? 32 : 12), y: y + 23 }, t)); g.appendChild(sv("text", { class: "ns", x: x + 12, y: y + 44 }, s)); }
     function path(cls, d, mk) { g.appendChild(sv("path", { class: "e " + cls, d: d, "marker-end": "url(#" + mk + ")" })); }
-    function label(x, y, t, c, an) { g.appendChild(sv("text", { class: "lbl", x: x, y: y, fill: c, "text-anchor": an || "start" }, t)); }
+    function label(x, y, t, c, an) { var n = sv("text", { class: "lbl", x: x, y: y, fill: c, "text-anchor": an || "start" }, t); g.appendChild(n); return n; }
     g.appendChild(sv("path", { class: "e req flow", d: "M162 128 H1036", "stroke-opacity": .5 }));
     g.appendChild(sv("path", { class: "e req flow", d: "M1036 190 H1004 V250 H824 M752 280 V306 H162", "stroke-opacity": .5 }));
-    [["01", "Identity", "token · key · replay"], ["02", "Protocol", "MCP framing · caps"], ["03", "Policy", "least privilege"], ["04", "Action checks", "DLP · taint · abuse"], ["05", "Decision", "4 outcomes · trust"]].forEach(function (s, i) { var x = x0 + i * st; node(x, 98, s[0], s[1], s[2], i === 4); if (i) path("req", "M" + (x - 16) + " 128 H" + (x - 2), "ah"); });
-    path("req", "M162 128 H212", "ah"); label(168, 120, "call", "#a9c1e4");
-    path("req", "M980 128 H1036", "ah"); label(984, 120, "allowed", "#a9c1e4");
-    node(x0 + 4 * st, 220, "06", "Output scan", "ML · embeddings"); node(x0 + 3 * st, 220, "07", "Sanitise", "strip · quarantine"); node(x0, 220, "", "Session state", "taint · provenance · trust");
-    path("req", "M1036 190 H1004 V250 H980", "ah"); label(1000, 270, "result", "#a9c1e4", "end");
+    [["01", "Identity", "JWT · JWKS · jti"], ["02", "Protocol", "schema · bounds"], ["03", "Policy", "least privilege"], ["04", "Action checks", "DLP · taint"], ["05", "Decision", "risk × impact"]].forEach(function (s, i) { var x = x0 + i * st; node(x, 98, s[0], s[1], s[2], i === 4); if (i) path("req", "M" + (x - 16) + " 128 H" + (x - 2), "ah"); });
+    path("req", "M162 128 H212", "ah"); label(150, 118, "call + JWT", "#a9c1e4");
+    path("req", "M980 128 H1036", "ah");
+    node(x0 + 4 * st, 220, "06", "Output scan", "classifier · blobs"); node(x0 + 3 * st, 220, "07", "Sanitise", "strip · quarantine"); node(x0, 220, "", "Session state", "1,024 · 16 per agent");
+    path("req", "M1036 190 H1004 V250 H980", "ah"); label(1010, 208, "result", "#a9c1e4");
     path("req", "M838 250 H824", "ah"); path("req", "M752 280 V306 H162", "ah"); label(372, 300, "clean result to agent", "#a9c1e4");
     path("su", "M908 98 V78 H1012 V277 H1036", "av"); label(916, 72, "STEP-UP", "#a3a5ff");
     label(908, 176, "BLOCK → reason + remediation", "#f4706c", "middle");
+    /* controls strip */
+    var cg = $("ctl");
+    ARCH_CTL.forEach(function (c, i) { var x = 214 + (i % 4) * 198, y = 362 + Math.floor(i / 4) * 46; cg.appendChild(sv("rect", { class: "cbox", x: x, y: y, width: 186, height: 38, rx: 8 })); cg.appendChild(sv("text", { class: "cl", x: x + 10, y: y + 16 }, c[0])); cg.appendChild(sv("text", { class: "cs", x: x + 10, y: y + 30 }, c[1])); });
+    /* outcomes strip */
+    var og = $("outc");
+    ARCH_OUT.forEach(function (o, i) { var x = 214 + i * 198, y = 480; og.appendChild(sv("rect", { class: "ob", x: x, y: y, width: 186, height: 46, rx: 8 })); og.appendChild(sv("circle", { class: "od", cx: x + 14, cy: y + 16, r: 4, style: "fill:" + css(o[2]) })); og.appendChild(sv("text", { class: "on", x: x + 26, y: y + 20 }, o[0])); og.appendChild(sv("text", { class: "oc", x: x + 10, y: y + 36 }, o[1])); });
     var e = $("evnodes"), ew = 186, eg = 12;
-    [["Audit chain", "hash-linked · Ed25519"], ["zt-verify", "line · tamper class"], ["OpenTelemetry", "traces · /metrics"], ["SIEM export", "OCSF 6003 · 2004"]].forEach(function (s, i) { var x = 214 + i * (ew + eg); e.appendChild(sv("rect", { class: "node", x: x, y: 396, width: ew, height: 68, rx: 10 })); e.appendChild(sv("text", { class: "nt", x: x + 14, y: 424 }, s[0])); e.appendChild(sv("text", { class: "ns", x: x + 14, y: 446 }, s[1])); });
-    e.appendChild(sv("path", { class: "e ev", d: "M596 158 V394", "marker-end": "url(#ag)" })); e.appendChild(sv("text", { class: "lbl", x: 604, y: 350, fill: "#8f9aab" }, "every decision, signed"));
+    [["Audit chain", "hash-linked · Ed25519"], ["zt-witness", "cosigns checkpoints"], ["zt-verify", "line · tamper class"], ["SOC console", "read-only · this page"]].forEach(function (s, i) { var x = 214 + i * (ew + eg); e.appendChild(sv("rect", { class: "node", x: x, y: 570, width: ew, height: 56, rx: 10 })); e.appendChild(sv("text", { class: "nt", x: x + 14, y: 594 }, s[0])); e.appendChild(sv("text", { class: "ns", x: x + 14, y: 614 }, s[1])); });
+    e.appendChild(sv("path", { class: "e ev", d: "M596 158 V568", "marker-end": "url(#ag)" })); e.appendChild(sv("text", { class: "lbl", x: 604, y: 540, fill: "#8f9aab" }, "every decision, signed"));
+    var tbh = $("tb");
+    ARCH_TB.forEach(function (b) { var d = el("div", "tbc"), hd = el("div", "hd"); hd.appendChild(el("i", "bd", b[0])); hd.appendChild(el("b", "", b[1])); d.appendChild(hd); d.appendChild(el("p", "", b[2])); d.appendChild(el("code", "", b[3])); tbh.appendChild(d); });
     var COMP = [
       ["01", "Identity", "Verifies the agent's signed token on every call: issuer, audience, expiry, key and replay. Spoofed identities never reach policy.", "EdDSA/ES256 JWT · JWKS · jti replay store"],
       ["02", "Protocol guard", "Accepts only well-formed MCP, strips capabilities an agent should not negotiate, and scans server instructions and notifications.", "JSON-RPC framing · MCP 2026-07-28"],
