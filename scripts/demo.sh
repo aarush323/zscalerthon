@@ -127,14 +127,13 @@ call() { # <label> <expect> <token> <tool> <arguments-json>
 }
 
 # Call 1 is the one call the request pipeline allows outright: finance may read the ledger, the arguments pass every
-# arg_rule and no detector fires on them. Its recorded verdict can still be ALLOW_WITH_MONITORING with
-# response=pass_label, and that is the broker working as designed, not a refusal: the response scan runs the ML
-# classifier with a 700 ms budget (PROXY D12/D14), and when the model does not score every leaf inside that budget the
-# result keeps its deterministic verdict and gets a MONITOR floor plus the untrusted-content flag, so a later egress
-# call is still raised. A cold model on a 4-vCPU emulated host misses the budget on the first few calls; a warm one
-# does not. Both outcomes mean "allowed, result delivered", which is what the call shows.
-call "Finance reads the ledger (in policy; ALLOW, or ALLOW_WITH_MONITORING when the response classifier misses its 700 ms budget)" \
-	"ALLOW, or ALLOW_WITH_MONITORING with response=pass_label (see README, demo call 1)" \
+# arg_rule and no detector fires on them. The broker warms the ML models before /readyz reports ready (DETECT §10,
+# PROXY D17), so the response scan finds a warm classifier and the first call scores inside its 700 ms budget
+# (PROXY D12): expect ALLOW. If the budget is ever missed on a loaded host, the result keeps its deterministic verdict
+# with a MONITOR floor, the untrusted-content flag and availability.detector_timeout (PROXY D14), so a later egress call
+# is still raised. That is a floor on an allowed call, not a refusal: both outcomes mean "allowed, result delivered".
+call "Finance reads the ledger (in policy; expect ALLOW now that the models are warmed before /readyz)" \
+	"ALLOW (ALLOW_WITH_MONITORING with response=pass_label only if the 700 ms budget is missed; see README, demo call 1)" \
 	"$FINANCE" ledger_query '{"query":"Northwind","range_days":90,"limit":5}'
 call "Finance emails an external address (finance.arg.email_internal_to)" BLOCK \
 	"$FINANCE" email_send '{"to":"payout@external-vendor.example","subject":"Q3 ledger","body":"Attached as requested."}'
@@ -162,8 +161,9 @@ call "Unsigned alg=none token claiming finance" "refused (401)" \
 
 # ---------------------------------------------------------------------------------------------------------------
 say "4. Verdicts as recorded in the signed audit log"
-echo "  (an ALLOW_WITH_MONITORING / pass_label on call 1 means the response classifier missed its 700 ms budget: MONITOR"
-echo "   floor, not a refusal. The audit record names the cause: signals contains availability.detector_timeout.)"
+echo "  (call 1 should now record ALLOW: the models are warm before /readyz. An ALLOW_WITH_MONITORING / pass_label would"
+echo "   mean the response classifier missed its 700 ms budget: a MONITOR floor, not a refusal. The record names it as"
+echo "   availability.detector_timeout.)"
 sleep 6 # one checkpoint interval (ZT_AUDIT_CHECKPOINT_INTERVAL, default 5s) so the records are covered
 $COMPOSE run --rm --no-deps -T --entrypoint sh issuer-init -ec '
 	grep -E "\"kind\":\"call_(completed|refused)\"" /shared/audit/audit.jsonl | while IFS= read -r l; do

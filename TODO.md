@@ -25,7 +25,7 @@ work, **★** = “goated” / high-demo-value but optional.
       intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a
       "not measured" section with the command for each gap are all in. Container latency is still **not measured**:
       `cmd/zt-bench` has no container target, so the report names the gap and the command.
-- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 126/145 controls).
+- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 132/145 controls by `scripts/tm_counts.py`).
 - [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
       SOC console. The first four are scripted in `sh scripts/demo-theatre.sh` (★ Demo theatre, done); record
@@ -36,7 +36,9 @@ work, **★** = “goated” / high-demo-value but optional.
 
 ## P1 — close the 13 partial controls
 
-All are enumerated in `techspec/THREAT_MODEL.md` “Partial (13)”. Grouped by code area. Six were closed on
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (13)”. The counts in this file and in every other doc come
+from `python3 scripts/tm_counts.py`, which parses the §3 status column; run it with `--check` after editing the table.
+ Grouped by code area. Six were closed on
 2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
 filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root) and TM-41 S2 (key-file modes).
 

@@ -190,6 +190,7 @@ Per regular RPC, from request arrival: total `ZT_CALL_TIMEOUT` (default **28 s**
 
 **Streaming:** `http.Server` sets `ReadHeaderTimeout=5s`, `IdleTimeout=120s`, `MaxHeaderBytes=64KiB` and **no** global `ReadTimeout`/`WriteTimeout`; per-request deadlines are enforced with `http.ResponseController` and contexts. `subscriptions/listen` is exempt from the 28 s budget but has its own limits: 2 open per agent, 16 total; SSE keep-alive comment every 15 s; notifications ≤ 1 MiB each and ≤ 20/s; closed cleanly on shutdown.
 
+- **Warm-up inside the readiness gate (2026-12-01):** the ML detectors are warmed at startup, before `/readyz` may answer 200, because ONNX Runtime allocates per input shape on first use: a cold first response scan measured **750–840 ms** against the 700 ms budget (D12), a warm one ~20 ms. `Engine.Warm` sweeps every shape bucket a real call can produce, twice (`internal/detect/warmup.go`; the classifier derives the set from its own chunker settings), the duration is logged (`detector warm-up finished warmup="5.6s"`, measured on the demo stack after the first run), and a warm-up error fails startup rather than serving with a broken or cold model (D14). Rule: **no traffic before the warm-up**; the admin listener starts first so a poller sees 503 while it runs.
 - **Classifier budget, spent in priority order (2026-11-30):** the response path hands the classifier its leaves most-suspicious-first (by structural score); it scores them in batches of 2 and checks the 700 ms budget between batches, so on expiry the leaves already scored keep their scores and only the least suspicious go unscored (degraded as in D14). Measured on the dev laptop: ~8 ms for a 50-character leaf, ~54 ms per 400-character chunk, batching gives no speed-up, the FP32 export is no faster than INT8, and 4 intra-op threads barely beat 2.
 ### D13. Audit coupling (F-05)
 - Every request that reaches stage 2 produces audit records; frames rejected earlier are counted in metrics and audited in aggregate once per second.
@@ -259,7 +260,7 @@ Any source marked `untrusted` (email, web, tickets, uploads) is in the right-han
 Audit variables: [AUDIT.md](AUDIT.md) D10. A `sandbox` config adapter maps the organisers' variable names onto these if they fix their own; nothing else reads the environment. Missing required variables → refuse to start, naming each.
 
 ### D17. Lifecycle, health and observability
-- **`/readyz` is 200 only when:** the signed policy is loaded, JWKS loaded, audit writer healthy, ML models warmed up, and the initial pin fetch succeeded. `/healthz` is process liveness only.
+- **`/readyz` is 200 only when:** the signed policy is loaded, JWKS loaded, audit writer healthy, ML models warmed up, and the initial pin fetch succeeded. `/healthz` is process liveness only. The warm-up half is `internal/startup.Gate`: it ANDs the process-wide conditions with a flag set once `Engine.Warm` returns nil, so a failed or unfinished warm-up answers 503 and the broker never serves a cold first call.
 - **Graceful shutdown** (`SIGTERM`/`SIGINT`): `/readyz` false; stop accepting connections; send closing results on open `subscriptions/listen` streams; drain in-flight RPCs for up to `ZT_SHUTDOWN_GRACE`; the audit writer flushes and signs a final checkpoint; stdio children are shut down per D3.
 - **Logs:** `log/slog` JSON to stderr through a redacting `LogValuer`; arguments and results appear only as hashes and signal names.
 - **Metrics (admin `/metrics`, read-only, `GET`/`HEAD`):** content-negotiated on one path, so a stock Prometheus scrape config works and existing JSON clients keep working. An `Accept` header naming `text/plain` or `application/openmetrics-text` (every Prometheus-compatible scraper sends one) gets the Prometheus text format 0.0.4; anything else (no `Accept`, `*/*`, `application/json`, or `application/json` listed first) gets JSON. The JSON view keeps the SOC dashboard's shape: `{"stages":{"<stage>":{"p50","p99","max","count","total"}},"end_to_end":{…},"window_seconds":60,"counters":{…}}`, microseconds, from HDR histograms over the last 30–60 s; the SOC fetcher asks for `application/json` explicitly.
@@ -295,6 +296,7 @@ internal/decide       decision engine + explanations (pure)  (DECISIONS.md)
 internal/approve      approvers (sandbox HTTP, deny)
 internal/audit        writer, chain, checkpoints             (AUDIT.md)
 internal/telemetry    metrics registry + /metrics, OTLP trace export (D17)
+internal/startup      startup ordering: the readiness gate that waits for the ML warm-up (D17)
 internal/archcheck    import-graph test enforcing this table
 ```
 `core`, `jsonrpc`, `mcp`, `decide` import nothing that does I/O; `gateway` depends only on consumer-side interfaces; only `cmd/broker` wires concrete types. Enforced by `archcheck` and `depguard`.

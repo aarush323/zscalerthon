@@ -26,6 +26,7 @@ import (
 	"github.com/aarush323/zscalerthon/internal/policy"
 	"github.com/aarush323/zscalerthon/internal/quarantine"
 	"github.com/aarush323/zscalerthon/internal/session"
+	"github.com/aarush323/zscalerthon/internal/startup"
 	"github.com/aarush323/zscalerthon/internal/telemetry"
 	"github.com/aarush323/zscalerthon/internal/transport"
 	"github.com/aarush323/zscalerthon/internal/upstream"
@@ -146,9 +147,19 @@ func run() error {
 		Artefacts:           stack.Digests, Tracer: tracing.Tracer, Metrics: metrics, Purify: cfg.Detect.Purify,
 	})
 
-	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, gw.Ready, metrics)
+	// Readiness has two parts: the conditions that hold for the whole process lifetime (policy loaded, audit writer
+	// healthy) and the one-time ML warm-up that follows (PROXY D17, internal/startup).
+	ready := startup.New(gw.Ready)
+	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, ready.Ready, metrics)
 	go func() { _ = admin.ListenAndServe() }()
 	defer func() { _ = admin.Close() }()
+
+	// Warm the ML detectors before /readyz may answer 200 (DETECT §10, PROXY D17). A cold classifier misses its
+	// 700 ms budget on the first result and turns an ordinary ALLOW into an availability floor (PROXY D12, D14), so
+	// the admin listener starts first specifically so a poller sees 503 "not_ready" while the models warm.
+	if err := ready.Warm(func() error { return warmUp(ctx, stack, log) }); err != nil {
+		return err
+	}
 
 	if cfg.Proxy.Downstream == "stdio" {
 		srv := transport.NewStdioServer(transport.StdioConfig{StaticToken: cfg.Proxy.AgentTokenFromEnv, Logger: log}, os.Stdin, os.Stdout, gw)
@@ -179,6 +190,31 @@ func run() error {
 	shutdown, cancel := context.WithTimeout(context.Background(), cfg.Proxy.ShutdownGrace)
 	defer cancel()
 	return httpSrv.Shutdown(shutdown)
+}
+
+// warmUpTimeout bounds the warm-up, so a model that loads but hangs in its first inference is a startup error with a
+// duration in the log rather than a container that never becomes ready (PROXY D17). A warm sweep of every shape takes
+// a few seconds on 4 vCPU; this ceiling only catches a broken session.
+const warmUpTimeout = 2 * time.Minute
+
+// warmUp runs the ML warm-up and logs how long it took (DETECT §10). The duration is logged even when the warm-up
+// fails, because that is the number an operator needs to see while /readyz stays at 503 (PROXY D17).
+func warmUp(ctx context.Context, stack *analysis.Stack, log *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(ctx, warmUpTimeout)
+	defer cancel()
+	start := time.Now()
+	err := stack.Detect.Warm(ctx)
+	took := time.Since(start).Round(time.Millisecond).String()
+	switch {
+	case err != nil:
+		log.Error("detector warm-up failed; the broker will not report ready", "warmup", took, "err", err.Error())
+		return fmt.Errorf("detector warm-up: %w", err)
+	case stack.Classifier == nil && stack.Embedder == nil:
+		log.Info("no ML detectors to warm up; deterministic detectors only", "warmup", took)
+	default:
+		log.Info("detector warm-up finished", "warmup", took, "classifier", stack.Classifier != nil, "embedder", stack.Embedder != nil)
+	}
+	return nil
 }
 
 func newUpstream(cfg *config.Config, log *slog.Logger) (gateway.Upstream, func(), error) {

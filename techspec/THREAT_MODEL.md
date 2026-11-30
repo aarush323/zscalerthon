@@ -20,6 +20,11 @@ Each control named in the §3 catalogue was checked against the code (`internal/
 | partial | 13 |
 | not built | 0 |
 
+These totals are **generated from the table below, not written by hand**: `python3 scripts/tm_counts.py` parses the
+status column of every `TM-xx` row, and `--check` (part of `make check`) fails when a doc quotes a different number.
+The prose totals had drifted to 132/13, 134/11 and 126/145 at once; the table is the source of truth, and a control's
+status is changed in its row, never in this table alone.
+
 **Closed in this pass (19 → 13 partial, six controls).** Each control below is now built and has an automated test;
 §3 gives the file and test. `TM-10 P1/S1` — every upstream message of an open call is scanned, `_meta.logLevel` is
 stripped unless the policy allows it, progress is monotonic per broker-unique token and capped at 20/s

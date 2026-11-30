@@ -203,6 +203,14 @@ func NewHarness(opt Options) (*Harness, error) {
 		_ = auditor.Close(context.Background())
 		return nil, fmt.Errorf("detect: %w", err)
 	}
+	// The broker warms every ML input shape before it reports ready (internal/detect.Engine.Warm, PROXY D17); the bench
+	// must measure the same warm stack, or its first case pays ONNX Runtime's per-shape allocation instead of the
+	// detection cost the report claims to measure.
+	if err := stack.Detect.Warm(context.Background()); err != nil {
+		stack.Close()
+		_ = auditor.Close(context.Background())
+		return nil, fmt.Errorf("detect warm-up: %w", err)
+	}
 	quar, err := quarantine.Open(filepath.Join(tmpDir, "quarantine"), 32<<20)
 	if err != nil {
 		_ = auditor.Close(context.Background())
