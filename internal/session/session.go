@@ -5,6 +5,7 @@
 package session
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"sync"
@@ -20,6 +21,7 @@ const (
 	MaxVectors      = 512
 	MaxRecent       = 50
 	MaxFlaggedDests = 256 // external domains/hosts named in quarantined content
+	MaxProvenance   = 512 // untrusted-provenance addresses per set
 	GainWindow      = 10 * time.Minute
 	MaxGainPerWin   = 0.05
 )
@@ -68,6 +70,9 @@ type state struct {
 	sent         map[string]int
 	recent       []core.RecentCall
 	flagged      []string
+	mentions     map[string]bool
+	addressing   map[string]bool
+	untrustedVal map[[32]byte]bool
 }
 
 // New returns an empty store.
@@ -116,6 +121,9 @@ func (s *Store) View(scope core.Scope) core.SessionView {
 		Taint:               &index{store: s, scope: scope},
 		RecentCalls:         append([]core.RecentCall(nil), st.recent...),
 		FlaggedDestinations: append([]string(nil), st.flagged...),
+		UntrustedMentions:   keys(st.mentions),
+		Addressing:          keys(st.addressing),
+		UntrustedValues:     maps.Clone(st.untrustedVal),
 	}
 }
 
@@ -151,6 +159,18 @@ func (s *Store) Apply(scope core.Scope, d core.SessionDelta) {
 	}
 	if len(st.flagged) > MaxFlaggedDests {
 		st.flagged = st.flagged[len(st.flagged)-MaxFlaggedDests:]
+	}
+	if p := d.Provenance; p != nil {
+		addBounded(&st.mentions, p.Mentions, MaxProvenance)
+		addBounded(&st.addressing, p.Addressing, MaxProvenance)
+		if st.untrustedVal == nil {
+			st.untrustedVal = map[[32]byte]bool{}
+		}
+		for _, h := range p.Values {
+			if len(st.untrustedVal) < MaxValues {
+				st.untrustedVal[h] = true
+			}
+		}
 	}
 	if d.Call != nil {
 		st.recent = append(st.recent, *d.Call)
@@ -296,4 +316,24 @@ func cosine(a, b []float32) float32 {
 		return 0
 	}
 	return float32(dot / (math.Sqrt(na) * math.Sqrt(nb)))
+}
+
+func keys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	return out
+}
+
+func addBounded(m *map[string]bool, vs []string, limit int) {
+	if *m == nil {
+		*m = map[string]bool{}
+	}
+	for _, v := range vs {
+		if len(*m) >= limit {
+			return
+		}
+		(*m)[v] = true
+	}
 }

@@ -47,6 +47,12 @@ type SessionView struct {
 	// FlaggedDestinations are external domains and hosts named inside content the broker quarantined as an
 	// injection (or in a poisoned tool definition): sending to one is acting on the injection (DETECT §6).
 	FlaggedDestinations []string
+	// Untrusted provenance (DETECT §6): external addresses and hosts mentioned in the free text of results from
+	// untrusted sources, those seen in addressing fields (sender, recipients), and salient-value hashes from the
+	// same free text.
+	UntrustedMentions []string
+	Addressing        []string
+	UntrustedValues   map[[32]byte]bool
 }
 
 // RecentCall is one entry of the last-calls window used by the abuse detectors.
@@ -68,6 +74,14 @@ type SessionDelta struct {
 	StepUp        bool
 	Call          *RecentCall
 	FlagDests     []string // FlaggedDestinations to add
+	Provenance    *Provenance
+}
+
+// Provenance is what one untrusted result adds to the scope's untrusted-provenance sets.
+type Provenance struct {
+	Mentions   []string
+	Addressing []string
+	Values     [][32]byte
 }
 
 // TaintEntry is one Confidential/Restricted result labelled into the ledger (DETECT §7).

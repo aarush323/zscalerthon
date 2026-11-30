@@ -163,7 +163,7 @@ func (g *Gateway) Handle(ctx context.Context, in Inbound, out Responder) {
 	}
 	rc := &reqCtx{in: in, msg: in.Msg, start: in.ReceivedAt, span: noSpan}
 	if rc.start.IsZero() {
-		rc.start = g.d.Now()
+		rc.start = time.Now() // real time: call deadlines are derived from it (an injected clock must never set one)
 	}
 	ctx = parentContext(ctx, in)
 	defer func() {

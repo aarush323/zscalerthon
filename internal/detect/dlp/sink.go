@@ -26,6 +26,33 @@ type Destinations struct {
 	MarkdownImage  bool     // a markdown image anywhere in the arguments (beacon channel)
 }
 
+// ExternalAddresses returns the external email addresses (lowercase, full) and URL hosts in the texts: the exact
+// destinations, for untrusted-provenance checks (DETECT §6).
+func ExternalAddresses(texts []string, org *Org) []string {
+	var out []string
+	seen := map[string]bool{}
+	add := func(v string) {
+		if v != "" && !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	for _, t := range texts {
+		for _, e := range emailRe.FindAllString(t, -1) {
+			e = strings.ToLower(strings.Trim(e, ".,;:'\""))
+			if dom := domainOf(e); dom != "" && !org.internal(dom) {
+				add(e)
+			}
+		}
+		for _, u := range urlRe.FindAllString(t, -1) {
+			if h := hostOf(u); h != "" && !org.internal(h) && !org.allowedURL(h, u) {
+				add(h)
+			}
+		}
+	}
+	return out
+}
+
 // Names returns the external email domains and URL hosts, lowercase and deduplicated.
 func (d Destinations) Names() []string {
 	out := append([]string(nil), d.ExternalEmails...)

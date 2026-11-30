@@ -26,6 +26,7 @@ type ResponseResult struct {
 	Taint         *core.TaintEntry    // non-nil when the result is Confidential/Restricted or carries secrets/PII
 	Truncated     bool
 	Destinations  map[string][]string // leaf path -> external domains and hosts it names (flagged if decide quarantines it)
+	Provenance    *core.Provenance    // untrusted source: addresses and values its free text mentions (DETECT §6)
 	MLFailed      error               // classifier error or timeout; the gateway applies the per-tool fail mode (PROXY D14)
 }
 
@@ -169,6 +170,9 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 				Rule: rule, Taxonomy: []string{"OWASP-LLM01"}, Note: note})
 		}
 	}
+	if dc.Facts.TrustSource == core.Untrusted {
+		out.Provenance = untrustedProvenance(free, org)
+	}
 	out.Leaves = leafScores(free, scores, trip)
 	if e.enabled("taint") && labelClass >= core.Confidential {
 		out.Taint = taintEntry(dc, labelClass, labelTexts, e.embedder)
@@ -251,17 +255,41 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 		reason = string(v.Contributions[0].Signal)
 	}
 	quarantined := make([]string, 0, len(v.QuarantinePaths))
+	whole := map[string]bool{}     // quarantined plain string fields
+	inner := map[string][]string{} // outer string field -> quarantined leaves of the JSON embedded in it
 	for _, p := range v.QuarantinePaths {
-		quarantined = append(quarantined, fields.OuterPath(p))
+		outer := fields.OuterPath(p)
+		quarantined = append(quarantined, outer)
+		if outer == p {
+			whole[p] = true
+		} else {
+			inner[outer] = append(inner[outer], p[len(outer)+len(fields.NestedMarker):])
+		}
+	}
+	marker := QuarantineMarker(reason)
+	replace := func(path, s string) string {
+		if purify != nil {
+			if clean, ok := purify(path, s); ok {
+				return clean
+			}
+		}
+		return marker
 	}
 	return fields.Rewrite(result, func(path, s string) (string, bool) {
 		if slices.Contains(quarantined, path) {
-			if purify != nil && slices.Contains(v.QuarantinePaths, path) { // a plain field, not a nested JSON leaf
-				if clean, ok := purify(path, s); ok {
-					return clean, true
+			// MCP servers often return a JSON document inside a text item: replace only the flagged fields of that
+			// document and keep the rest, instead of the whole item (PROXY D8b, utility under attack).
+			if paths, ok := inner[path]; ok && !whole[path] {
+				if doc, err := fields.Rewrite(jsontext.Value(s), func(ip, is string) (string, bool) {
+					if slices.Contains(paths, ip) {
+						return replace(path+fields.NestedMarker+ip, is), true
+					}
+					return "", false
+				}); err == nil {
+					return string(doc), true
 				}
 			}
-			return QuarantineMarker(reason), true
+			return replace(path, s), true
 		}
 		if v.RedactSecrets {
 			if vals := secrets[path]; len(vals) > 0 {
@@ -273,4 +301,26 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 		}
 		return "", false
 	})
+}
+
+// untrustedProvenance records what an untrusted result's free text mentions: external addresses and hosts (unless
+// the leaf is only an address list, an addressing field such as a sender, which routes rather than instructs) and
+// salient values (account numbers, IBANs, URLs, IDs) (DETECT §6, untrusted provenance).
+func untrustedProvenance(free []leafView, org *dlp.Org) *core.Provenance {
+	p := &core.Provenance{}
+	for _, lv := range free {
+		texts := lv.texts()
+		if dlp.AddressOnly(lv.leaf.Text) {
+			p.Addressing = append(p.Addressing, dlp.ExternalAddresses(texts, org)...)
+			continue
+		}
+		p.Mentions = append(p.Mentions, dlp.ExternalAddresses(texts, org)...)
+		for _, v := range taint.SalientValues(texts) {
+			p.Values = append(p.Values, taint.ValueHashes(v)...)
+		}
+	}
+	if len(p.Mentions)+len(p.Addressing)+len(p.Values) == 0 {
+		return nil
+	}
+	return p
 }

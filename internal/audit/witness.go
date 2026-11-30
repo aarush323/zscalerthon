@@ -48,11 +48,9 @@ func (c *WitnessClient) Submit(ctx context.Context, signedCheckpoint []byte, old
 	if timeout <= 0 {
 		timeout = witnessTimeout
 	}
-	nowFn := c.Clock
-	if nowFn == nil {
-		nowFn = time.Now
-	}
-	deadline := nowFn().Add(timeout)
+	// Network deadlines always use real time: c.Clock stamps records and may be a fixed test clock, which put the
+	// deadline in the past once the wall clock passed it (the witness test started failing at 10:00 UTC).
+	deadline := time.Now().Add(timeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}

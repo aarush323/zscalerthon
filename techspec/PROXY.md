@@ -146,6 +146,7 @@ The tool already ran; this stage stops **poisoned or leaked content reaching the
 - **`resources/read`:** stages 1–3; URI canonicalised (no `..`, no unnormalised traversal); policy on agent × URI and its classification; result scanned and taint-labelled exactly like a tool result (D8b), including base64 `blob`s.
 - **`prompts/get`:** stages 1–3; policy on the prompt name; `arguments` scanned like tool arguments (DLP, taint, injection); returned `messages[].content` scanned like a tool result.
 - **`completion/complete`** (only if the policy enables it): stages 1–3; policy on `ref`; `argument.value` and `context.arguments` scanned like tool arguments; `completion.values[]` scanned like a result.
+- **Sanitising embedded JSON:** MCP servers usually return a JSON document inside a `content[].text` string. When the flagged leaves are inside that document, only those fields are replaced (or purified, with `ZT_PURIFY`) and the document is re-encoded; the other records reach the agent. A flagged plain string field is replaced whole, as before.
 - **`server/discover`, `initialize`:** `instructions` scanned by the same `ToolDefinition` check; on a hit the instructions are withheld (replaced by an empty string) and audited. Server info and capabilities pinned alongside tools (D10).
 - **`resources/list`, `resources/templates/list`, `prompts/list`:** filtered per agent policy; names, titles and descriptions scanned and pinned.
 

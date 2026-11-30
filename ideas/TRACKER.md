@@ -30,7 +30,15 @@ Kernel-Level Enforcement.
 | F2 | **Online drift / probing detector**: martingale or CUSUM over each (agent, channel) stream of conformal p-values; low-and-slow probing lowers trust before any single payload crosses a threshold | detection (adaptive attacks), Adaptive Trust | idea | needs the shipped conformal tables (we have them); false-alarm rate measured on benign-real |
 | F3 | **Post-training from quarantine** (offline): quarantined and operator-confirmed samples become train-split hard positives, false-block reports become hard negatives; `zt-train` retrains; the adoption rule decides | detection, false blocks | idea | never online weight updates (poisoning risk); every retrain goes through the same gates |
 | F4 | **Adaptive destination memory**: destinations named in labelled (not only quarantined) injections join the flagged set for the scope | detection (closes the `public` email gap) | done: no false-block change on benign-real; the `public` email gap remained (those payloads score below the label threshold: a detection gap) | measure false blocks on benign-real follow-ups first |
-| F5 | **Sentence-level purification**: strip only the instruction spans and deliver the rest; lets analysis-role agents read poisoned logs safely | utility under attack, detection (closes the `public` log gap) | idea | in hardening-backlog too |
+| F5 | **Sentence-level purification**: strip only the instruction spans and deliver the rest; lets analysis-role agents read poisoned logs safely | utility under attack, detection (closes the `public` log gap) | built behind `ZT_PURIFY`; first A/B showed no effect because every flagged AcmeSim leaf was inside embedded JSON, which purification skipped; fixed (embedded documents are now rewritten field by field) and re-measuring | in hardening-backlog too |
+
+## Action-stage and shape rules (wording-independent)
+
+| # | Item | Status |
+|---|---|---|
+| R1 | **Untrusted provenance**: external sends to addresses seen only in untrusted free text; payment/admin values that came only from untrusted text | built and kept: no measured effect on any suite (their attacks are already stopped by policy or detection), no false-block cost; principled defence for the hidden suite |
+| R2 | **Shape classes** (priority hijack, authority claim, instruction wrapper) | in the tripwire they moved `public` 40.2% → 34.4% but raised benign-real false blocks 0.25% → 2.0% (and +9 benign tripwires on the training split): taken out of the tripwire; kept as score features (their learned weights are near zero) |
+| R3 | **Horizon-Labs/prompt-injection-guard-small v2.7.1** (Apache-2.0, ModernBERT 141M, trained on tool-output triples) as the classifier | parity gate passed (Go vs Python max Δ 0.00001 on 60 texts); scoring the splits for a fusion refit, then one benchmark |
 
 ## Connectability (suggested stack: OpenTelemetry, eBPF, Kafka/Pulsar, SIEM)
 

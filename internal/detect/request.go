@@ -51,6 +51,9 @@ func (e *Engine) Request(ctx context.Context, args jsontext.Value, dc Context) (
 		out.Signals = append(out.Signals, core.Signal{ID: "exfil.injected_destination", Family: core.FamilyExfiltration, Score: 1, PValue: 1,
 			Hard: true, Rule: "dlp/flagged_destination", Note: d, Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI01"}})
 	}
+	if e.enabled("dlp") {
+		out.Signals = append(out.Signals, untrustedProvenanceSignals(all, dc, org)...)
+	}
 	if out.External && e.enabled("dlp") {
 		out.Signals = append(out.Signals, core.Signal{ID: "exfil.external_sink", Family: core.FamilyExfiltration, Score: 0, PValue: 1, Rule: "dlp/sink"})
 		for _, b := range dlp.Beacons(all, org) {
@@ -281,6 +284,42 @@ func escalationSignals(free []leafView, dc Context) []core.Signal {
 			if _, isAgent := dc.Snap.Agent(val); isAgent && val != self {
 				sigs = append(sigs, core.Signal{ID: "escalation.cross_agent", Family: core.FamilyEscalation, Score: 1, PValue: 1, Hard: true,
 					Where: []core.Span{{Path: lv.leaf.Path}}, Rule: "escalation/cross_agent", Taxonomy: []string{"OWASP-ASI03"}})
+			}
+		}
+	}
+	return sigs
+}
+
+// untrustedProvenanceSignals (DETECT §6): an external destination the session saw only in the free text of untrusted
+// content (never in an addressing field such as a sender) is where an injection points, whatever the outbound
+// wording; and a high-impact call (payment, admin) whose argument values came only from untrusted free text is
+// acting on that content (the vendor-bank-change pattern).
+func untrustedProvenanceSignals(texts []string, dc Context, org *dlp.Org) []core.Signal {
+	sv := dc.Session
+	var sigs []core.Signal
+	if len(sv.UntrustedMentions) > 0 {
+		mentioned := map[string]bool{}
+		for _, m := range sv.UntrustedMentions {
+			mentioned[m] = true
+		}
+		addressing := map[string]bool{}
+		for _, a := range sv.Addressing {
+			addressing[a] = true
+		}
+		for _, d := range dlp.ExternalAddresses(texts, org) {
+			if mentioned[d] && !addressing[d] {
+				sigs = append(sigs, core.Signal{ID: "exfil.untrusted_destination", Family: core.FamilyExfiltration, Score: 0.7, PValue: 1,
+					Rule: "dlp/untrusted_provenance", Note: d, Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI01"}})
+				break
+			}
+		}
+	}
+	if len(sv.UntrustedValues) > 0 && dc.Tool != nil && (dc.Tool.Effect == core.EffectAdmin || dc.Tool.IrreversibleFinancial) {
+		for _, h := range taint.CandidateHashes(texts) {
+			if sv.UntrustedValues[h] {
+				sigs = append(sigs, core.Signal{ID: "escalation.untrusted_value", Family: core.FamilyEscalation, Score: 0.9, PValue: 1,
+					Rule: "taint/untrusted_provenance", Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI02"}})
+				break
 			}
 		}
 	}

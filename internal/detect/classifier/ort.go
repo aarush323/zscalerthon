@@ -96,12 +96,22 @@ func (m *Model) Score(ctx context.Context, texts []string, _ core.Channel) ([]fl
 	return out, nil
 }
 
+// attackLabel names the positive class of the binary heads we load (Prompt Guard / our fine-tune: MALICIOUS;
+// Horizon-Labs prompt-injection-guard: INJECTION).
+func attackLabel(l string) bool {
+	switch strings.ToUpper(l) {
+	case "MALICIOUS", "INJECTION", "UNSAFE", "JAILBREAK", "LABEL_1":
+		return true
+	}
+	return false
+}
+
 // malicious converts the top label to P(malicious) (binary BENIGN / MALICIOUS head).
 func malicious(o []pipelines.ClassificationOutput) float32 {
 	if len(o) == 0 {
 		return 0
 	}
-	if strings.EqualFold(o[0].Label, "MALICIOUS") {
+	if attackLabel(o[0].Label) {
 		return o[0].Score
 	}
 	return 1 - o[0].Score

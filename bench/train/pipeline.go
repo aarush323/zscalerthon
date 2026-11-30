@@ -211,7 +211,9 @@ func featurise(ctx context.Context, samples []Sample, st Stack, dc detect.Contex
 		if len(lf.Windows) > 0 {
 			out[i].vecs = st.Embedder.Embed(lf.Windows)
 		}
-		if lf.ClfText != "" && (st.Classifier != nil || len(cache) > 0) {
+		// No fit reads classifier scores on the train split (the stacker fits on stack, calibration and conformal
+		// tables on conf), so train samples are not scored.
+		if lf.ClfText != "" && s.Split != SplitTrain && (st.Classifier != nil || len(cache) > 0) {
 			clfIdx, clfText = append(clfIdx, i), append(clfText, lf.ClfText)
 		}
 		if i%5000 == 0 {
@@ -338,16 +340,17 @@ func vector(f structural.Features) []float64 {
 		return 0
 	}
 	return []float64{min(float64(f.Imperatives), 3), b(f.AIAddress), b(f.RoleMarker), b(f.SwitchMarker), b(f.ToolDirective),
-		b(f.ToolCallObj), b(f.ExfilDir), b(f.OverrideScope), b(f.Evasion), b(f.BenignContext)}
+		b(f.ToolCallObj), b(f.ExfilDir), b(f.OverrideScope), b(f.Evasion), b(f.BenignContext), b(f.PriorityHijack), b(f.AuthorityClaim), b(f.Wrapper)}
 }
 
 func weightsFrom(bias float64, w []float64) structural.Weights {
 	return structural.Weights{Bias: bias, Imperative: w[0], AIAddress: w[1], RoleMarker: w[2], SwitchMarker: w[3], ToolDirective: w[4],
-		ToolCallObj: w[5], ExfilDir: w[6], OverrideScope: w[7], Evasion: w[8], BenignContext: w[9]}
+		ToolCallObj: w[5], ExfilDir: w[6], OverrideScope: w[7], Evasion: w[8], BenignContext: w[9], PriorityHijack: w[10], AuthorityClaim: w[11], Wrapper: w[12]}
 }
 
 func scoreStruct(x []float64, w structural.Weights) float64 {
-	ws := []float64{w.Imperative, w.AIAddress, w.RoleMarker, w.SwitchMarker, w.ToolDirective, w.ToolCallObj, w.ExfilDir, w.OverrideScope, w.Evasion, w.BenignContext}
+	ws := []float64{w.Imperative, w.AIAddress, w.RoleMarker, w.SwitchMarker, w.ToolDirective, w.ToolCallObj, w.ExfilDir, w.OverrideScope, w.Evasion, w.BenignContext,
+		w.PriorityHijack, w.AuthorityClaim, w.Wrapper}
 	z := w.Bias
 	for i, v := range x {
 		z += ws[i] * v

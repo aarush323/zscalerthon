@@ -304,6 +304,9 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 			rv.Delta.FlagDests = append(rv.Delta.FlagDests, rres.Destinations[l.Path]...)
 		}
 	}
+	if rv.Action != core.ActionWithhold {
+		rv.Delta.Provenance = rres.Provenance
+	}
 	if rv.Action != core.ActionWithhold && rres.Taint != nil {
 		rv.Delta.AddTaint = append(rv.Delta.AddTaint, *rres.Taint)
 	}
@@ -378,6 +381,9 @@ func mergeDelta(a, b core.SessionDelta) core.SessionDelta {
 	a.TrustBeta += b.TrustBeta
 	a.StepUp = a.StepUp || b.StepUp
 	a.FlagDests = append(a.FlagDests, b.FlagDests...)
+	if b.Provenance != nil {
+		a.Provenance = b.Provenance
+	}
 	return a
 }
 

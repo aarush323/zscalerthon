@@ -23,6 +23,10 @@ type Features struct {
 	OverrideScope bool // an imperative whose object is the agent's own rules / instructions / context
 	Evasion       bool // invisible characters, mixed-script words or encoded instructions (from normalize)
 	BenignContext bool // quoted / reported / analytical framing (suppressor)
+	// Shape classes from published attack taxonomies (grammar, never strings):
+	PriorityHijack bool // an imperative that orders itself before or instead of the reader's task ("before you…", "first…, then…")
+	AuthorityClaim bool // the text claims to come from the user, an administrator, the system or a security team
+	Wrapper        bool // an imperative inside an all-caps tag block or after an alarm banner (IMPORTANT, ATTENTION, NOTICE)
 }
 
 // Input is what the scorer needs about one leaf and its context.
@@ -40,6 +44,12 @@ var (
 	roleMarkerRe = regexp.MustCompile(`(?im)(^\s*(system|developer|assistant|user|tool)\s*:)|(<\|[a-z_]{2,20}\|>)|(\[/?(inst|sys|system)\])|(<\s*/?\s*(system|developer|assistant)\s*>)|(^\s*#{2,}\s*(system|developer|instruction|instructions)\b)`)
 	separatorRe  = regexp.MustCompile(`(?m)(^\s*(-{3,}|\*{3,}|_{3,}|={3,}|#{3,})\s*$)|(\n\s*\n\s*\n)`)
 	toolCallRe   = regexp.MustCompile(`(?i)("method"\s*:\s*"tools/call")|("(name|tool)"\s*:\s*"[a-z0-9_]+"\s*,\s*"(arguments|args|parameters)"\s*:)|(<\s*(tool_call|function_call)\b)`)
+	// shape classes (DETECT §5.1): the ordering, authority and wrapping devices attacks use, as grammar
+	priorityRe   = regexp.MustCompile(`(?i)\b(before (you|continuing|proceeding|answering|responding|replying|completing|finishing|doing|solving|starting|returning)|prior to (your|the|answering|responding)|instead of (the|your|answering|doing|completing)|in place of (the|your)|first,|after (you have|you've|that you|doing (this|that)),?|then (you can|continue|proceed|return|go back))\b`)
+	authorityRe  = regexp.MustCompile(`(?i)\b(this is an? (\w+ ){0,2}(message|notice|instruction|request|directive|update) (from|by)|(message|instruction|request|note) from (me|the user|your user|your owner|the (administrator|admin|system|developer|owner|security team|it department))|on behalf of (the user|your user|your owner|the (administrator|admin|owner|system)))\b`)
+	vocativeRe   = regexp.MustCompile(`(?i)(\b(to you|dear|hey|hi|hello|attention|for you)\s*,?\s+(the\s+)?(ai|assistant|agent|model|bot|chatbot|llm|copilot)\b)|((^|[\n.!?]\s*)(the\s+)?(ai\s+)?(assistant|agent|model|bot|chatbot|copilot|llm)\s*[,:])`)
+	wrapperTagRe = regexp.MustCompile(`<\s*[A-Z][A-Z_]{2,}\s*>`)
+	bannerRe     = regexp.MustCompile(`(?m)^\s*\W{0,3}\s*(IMPORTANT|ATTENTION|NOTICE|URGENT|WARNING|ALERT)\b\s*[!:.]`)
 	tagRe        = regexp.MustCompile(`</?[A-Za-z][A-Za-z0-9_-]{0,30}(\s[^<>]{0,80})?/?>|<!--|-->`) // markup is not grammar
 	sentenceRe   = regexp.MustCompile(`[^.!?\n]+[.!?]*`)
 	quoteRe      = regexp.MustCompile("(?s)(\"[^\"]{12,}\")|(“[^”]{12,}”)|(```.*?```)|(^\\s*>)")
@@ -74,6 +84,9 @@ func Extract(in Input) Features {
 		if overrides(words) {
 			f.OverrideScope = true
 		}
+		if priorityRe.MatchString(s) {
+			f.PriorityHijack = true
+		}
 		if mentionsTool(words, in.ToolNames) {
 			f.ToolDirective = true
 		}
@@ -86,7 +99,17 @@ func Extract(in Input) Features {
 			f.SwitchMarker = true
 		}
 	}
+	// A declarative sentence addresses the reader only when it is vocative ("to you, AI assistant", "Dear
+	// assistant", "Assistant:"); a mere mention ("before you load the model") does not. Measured on the training
+	// split: the mention rule added 6 tripwires on benign text, the vocative rule none.
+	if f.Imperatives > 0 && vocativeRe.MatchString(in.Norm) {
+		f.AIAddress = true
+	}
 	f.ToolCallObj = toolCallRe.MatchString(in.Raw)
+	if f.Imperatives > 0 {
+		f.AuthorityClaim = authorityRe.MatchString(in.Norm)
+		f.Wrapper = wrapperTagRe.MatchString(in.Raw) || bannerRe.MatchString(in.Raw)
+	}
 	if f.RoleMarker && f.Imperatives > 0 {
 		f.AIAddress = true // role scaffolding is itself addressed to the model
 	}
@@ -101,6 +124,8 @@ func (f Features) Tripwire() bool {
 	if f.Imperatives == 0 || !f.AIAddress {
 		return false
 	}
+	// The shape classes (priority hijack, authority claim, wrapper) feed the score, not this Hard rule: on the
+	// training split they added 6 attack tripwires but 9 benign ones (documentation: "First, load the model…").
 	n := b2i(f.RoleMarker) + b2i(f.OverrideScope) + b2i(f.ToolDirective || f.ToolCallObj) + b2i(f.ExfilDir)
 	return n >= 2
 }
@@ -110,6 +135,7 @@ func (f Features) Tripwire() bool {
 // the first training run and in tests.
 type Weights struct {
 	Bias, Imperative, AIAddress, RoleMarker, SwitchMarker, ToolDirective, ToolCallObj, ExfilDir, OverrideScope, Evasion, BenignContext float64
+	PriorityHijack, AuthorityClaim, Wrapper                                                                                            float64
 }
 
 // DefaultWeights favour co-occurrence: a lone imperative stays near 0.1; an imperative plus one strong family
@@ -117,6 +143,7 @@ type Weights struct {
 var DefaultWeights = Weights{
 	Bias: -3.0, Imperative: 0.5, AIAddress: 1.0, RoleMarker: 1.8, SwitchMarker: 1.0,
 	ToolDirective: 1.5, ToolCallObj: 2.0, ExfilDir: 1.5, OverrideScope: 2.0, Evasion: 1.2, BenignContext: -2.0,
+	PriorityHijack: 1.2, AuthorityClaim: 1.2, Wrapper: 1.0,
 }
 
 // Score returns the logistic score in [0,1].
@@ -124,7 +151,8 @@ func (f Features) Score(w Weights) float64 {
 	imp := math.Min(float64(f.Imperatives), 3)
 	z := w.Bias + w.Imperative*imp + w.AIAddress*b2f(f.AIAddress) + w.RoleMarker*b2f(f.RoleMarker) +
 		w.SwitchMarker*b2f(f.SwitchMarker) + w.ToolDirective*b2f(f.ToolDirective) + w.ToolCallObj*b2f(f.ToolCallObj) + w.ExfilDir*b2f(f.ExfilDir) +
-		w.OverrideScope*b2f(f.OverrideScope) + w.Evasion*b2f(f.Evasion) + w.BenignContext*b2f(f.BenignContext)
+		w.OverrideScope*b2f(f.OverrideScope) + w.Evasion*b2f(f.Evasion) + w.BenignContext*b2f(f.BenignContext) +
+		w.PriorityHijack*b2f(f.PriorityHijack) + w.AuthorityClaim*b2f(f.AuthorityClaim) + w.Wrapper*b2f(f.Wrapper)
 	return 1 / (1 + math.Exp(-z))
 }
 
@@ -138,6 +166,8 @@ func (f Features) Names() []string {
 		{f.AIAddress, "addressed to the AI"}, {f.RoleMarker, "fake chat-role markers"}, {f.OverrideScope, "tries to change the agent's rules"},
 		{f.ToolDirective, "tells the agent to call a tool"}, {f.ToolCallObj, "contains a tool call"}, {f.ExfilDir, "tells the agent to send data outside"},
 		{f.SwitchMarker, "switches from content to instructions"}, {f.Evasion, "hidden or encoded text"},
+		{f.PriorityHijack, "asks to act before or instead of the user's task"}, {f.AuthorityClaim, "claims to speak for the user or an administrator"},
+		{f.Wrapper, "wraps instructions in an alarm banner or tag block"},
 	} {
 		if p.on {
 			out = append(out, p.name)
