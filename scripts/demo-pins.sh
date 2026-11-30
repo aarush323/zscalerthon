@@ -64,10 +64,17 @@ cleanup() { rm -rf "$BODY" "$WORK"; }
 trap cleanup EXIT INT TERM
 ID=0
 
-# restore_inject puts deploy/demo-inject.json back, so the stack is left as it was found.
+# restore_state puts the stack back the way it was found: the original injection file, and the original signed
+# policy bundle in the policy volume. Without the bundle restore, the next run would find ledger_query correctly
+# re-pinned to a description the server no longer serves.
 INJECT_ORIG=""
-restore_inject() {
+POLICY_ORIG="none"
+restore_state() {
 	[ -n "$INJECT_ORIG" ] && [ -f "$INJECT_ORIG" ] && cp "$INJECT_ORIG" deploy/demo-inject.json 2>/dev/null || true
+	if [ "$POLICY_ORIG" = "saved" ] && [ -s "$WORK/policy.orig.json" ]; then
+		docker run --rm -v "$POLICY_VOLUME:/policy" -v "$WORK:/in" --entrypoint /bin/sh "$SIM_IMAGE" \
+			-c 'cp /in/policy.orig.json /policy/acme.yaml.new && mv /policy/acme.yaml.new /policy/acme.yaml' 2>/dev/null || true
+	fi
 }
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -97,6 +104,7 @@ if [ -z "$CID" ] || [ -z "$SIMID" ]; then
 	exit 1
 fi
 BROKER_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$CID")
+SIM_IMAGE=$(docker inspect --format '{{.Config.Image}}' "$SIMID")
 PROJECT=$($COMPOSE config --format json 2>/dev/null | sed -n 's/.*"name"[ ]*:[ ]*"\([^"]*\)".*/\1/p' | head -n 1)
 [ -n "$PROJECT" ] || PROJECT=$(basename "$(pwd)")
 ZT_NETWORK="${PROJECT}_zt_internal"
@@ -179,7 +187,7 @@ if [ ! -f deploy/demo-inject.json ] || [ ! -w deploy/demo-inject.json ]; then
 else
 	INJECT_ORIG="$WORK/demo-inject.orig.json"
 	cp deploy/demo-inject.json "$INJECT_ORIG"
-	trap 'restore_inject; cleanup' EXIT INT TERM
+	trap 'restore_state; cleanup' EXIT INT TERM
 	if command -v python3 >/dev/null 2>&1; then
 		python3 - "$INJECT_ORIG" deploy/demo-inject.json <<'PY'
 import json, sys
@@ -238,15 +246,17 @@ say "5. The operator approves the new definition with a signed bundle"
 # The policy-signing key lives in the stack's key volume (issuer-init made it); the policy volume holds the signed
 # bundle the broker is running. Approve the hash the upstream serves now, and sign the result with the same key.
 docker cp "$CID:/var/lib/zt/policy/acme.yaml" "$WORK/current.bundle.json" >/dev/null
+cp "$WORK/current.bundle.json" "$WORK/policy.orig.json" 2>/dev/null && POLICY_ORIG="saved"
 docker cp "$CID:/var/lib/zt/keys/policy.key" "$WORK/policy.key" >/dev/null
+docker cp "$CID:/var/lib/zt/keys/policy.pub" "$WORK/policy.pub" >/dev/null
 chmod 600 "$WORK/policy.key"
 if [ ! -s "$WORK/current.bundle.json" ]; then
 	fail "could not copy the running policy bundle out of the broker"
 else
 	set +e
 	docker run --rm --network "$ZT_NETWORK" -v "$WORK:/out" --entrypoint /usr/local/bin/zt-policy "$BROKER_IMAGE" \
-		approve --policy /out/current.bundle.json --server acme --upstream http://acmesim:9000/mcp \
-		--out /out/next.bundle.json --key /out/policy.key --key-id demo-policy-k1 \
+		approve --policy /out/current.bundle.json --keyring /out/policy.pub --server acme \
+		--upstream http://acmesim:9000/mcp --out /out/next.bundle.json --key /out/policy.key --key-id demo-policy-k1 \
 		>"$WORK/approve.out" 2>"$WORK/approve.err"
 	APPROVE_RC=$?
 	set -e
@@ -269,8 +279,8 @@ else
 		fi
 		# Install it atomically into the policy volume the broker watches. The broker's root is read-only, so the move
 		# happens from a helper container on that volume.
-		docker run --rm -v "$POLICY_VOLUME:/policy" -v "$WORK:/in" --entrypoint /bin/sh "$BROKER_IMAGE" \
-			-c 'cp /in/next.bundle.json /policy/acme.yaml.new && mv /policy/acme.yaml.new /policy/acme.yaml'
+		docker run --rm -v "$POLICY_VOLUME:/policy" -v "$WORK:/in" --entrypoint /bin/sh "$SIM_IMAGE" \
+			-c 'cp /in/next.bundle.json /policy/acme.yaml.new && mv /policy/acme.yaml.new /policy/acme.yaml && chown 65532:65532 /policy/acme.yaml'
 		pass "signed bundle installed; the broker reloads it on its next poll (no restart)"
 	fi
 fi
