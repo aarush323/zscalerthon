@@ -134,6 +134,10 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
       (`TestNotificationScannedForInjection`, `TestNotificationScannedForDLP`, `TestFormElicitationWithURLDenied`).
 
 ### New-code hardening (from this pass)
+- [ ] `exfil.injected_destination` is emitted with `Hard: true` (`internal/detect/request.go`) but has no row in
+      `internal/decide/decide.go` `hardBlock`; it still blocks through its score. Decide its row and re-run gates.
+- [ ] `scripts/demo.sh` checks the host ports even when the stack is already up, so a second run exits early. Skip the
+      check when `docker compose ps` shows the stack running.
 - [ ] Fuzz/pin `schemaBounded`: deep nesting, remote `$ref`, `$ref` with non-string value, 64 KiB boundary,
       exponential `oneOf`, and a schema that changes after first pin.
 - [ ] Blob decoder: invalid base64, 256 KiB boundary, UTF-16/latin-1 text, SVG text, zip-bomb-shaped input,
