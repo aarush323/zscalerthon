@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"io"
+	"log/slog"
 	"net"
 	"os"
 	"path/filepath"
@@ -152,5 +154,66 @@ func TestWitnessEndToEndAndSplitViewRejection(t *testing.T) {
 	}
 	if srv2.lastSize != 25 {
 		t.Fatalf("expected reloaded witness lastSize=25, got %d", srv2.lastSize)
+	}
+}
+
+// TestWitnessSocketIsNotWorldConnectable covers the shared-volume case the demo stack uses: the socket carries
+// signed checkpoints and cosignatures, so a process outside the broker's group must not be able to connect to it.
+func TestWitnessSocketIsNotWorldConnectable(t *testing.T) {
+	dir := t.TempDir()
+	brokerSkey, brokerVkey, err := audit.GenerateKeypair("zerotrust-broker-k1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	witnessSkey, witnessVkey, err := audit.GenerateKeypair("zerotrust-witness-w1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "broker.key"), brokerSkey)
+	writeFile(t, filepath.Join(dir, "broker.pub"), brokerVkey)
+	writeFile(t, filepath.Join(dir, "witness.key"), witnessSkey)
+	writeFile(t, filepath.Join(dir, "witness.pub"), witnessVkey)
+
+	srv, err := NewServer(filepath.Join(dir, "witness.key"), filepath.Join(dir, "broker.pub"), filepath.Join(dir, "witness.state"), nil)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	// A short path: Linux caps a Unix socket path at 108 bytes.
+	sockDir, err := os.MkdirTemp("/tmp", "ztw-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sockPath := filepath.Join(sockDir, "w.sock")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- listenAndServe(ctx, srv, slog.New(slog.NewTextHandler(io.Discard, nil)), sockPath, "state")
+	}()
+
+	// Wait for the listener to appear.
+	var info os.FileInfo
+	for i := 0; i < 100; i++ {
+		if info, err = os.Stat(sockPath); err == nil {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if info == nil {
+		t.Fatalf("witness socket %s did not appear: %v", sockPath, err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o660 {
+		t.Fatalf("witness socket mode = %04o, want 0660 (owner rw, group rw, others none)", perm)
+	}
+	cancel()
+	<-done
+}
+
+func writeFile(t *testing.T, path, contents string) {
+	t.Helper()
+	if err := os.WriteFile(path, []byte(contents+"\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -20,19 +20,35 @@ services:
     entrypoint: ["/bin/sh", "-ec"]
     command:
       - |
-        mkdir -p /shared/keys /shared/audit/checkpoints /shared/quarantine
+        mkdir -p /shared/keys /shared/audit/checkpoints /shared/quarantine /shared/witness
         if [ ! -f /shared/keys/issuer.json ]; then
           acmesim-issuer --init --keys /shared/keys/issuer.json --jwks /shared/keys/jwks.json
         fi
         zt-bench audit-keygen --name zt-broker --key /shared/keys/audit.key --pub /shared/keys/audit.pub
+        # The witness is a separate trust domain (AUDIT D4): its own Ed25519 key, never the broker's.
+        zt-bench audit-keygen --name zerotrust-witness-w1 --key /shared/keys/witness.key --pub /shared/keys/witness.pub
         acmesim-issuer --mint --keys /shared/keys/issuer.json --agent finance --task-id demo-finance --out /shared/keys/finance.token
         acmesim-issuer --mint --keys /shared/keys/issuer.json --agent hr --task-id demo-hr --out /shared/keys/hr.token
         chown -R 65532:65532 /shared/audit /shared/quarantine
-        chmod 644 /shared/keys/jwks.json /shared/keys/audit.pub /shared/keys/audit.key
+        # Witness volume layout: the broker (UID 65532) writes only anchor/, the witness (UID 65533, GID 65532)
+        # owns sock/ and state/. The socket is mode 0660 so only the broker's group can connect to it.
+        mkdir -p /shared/witness/sock /shared/witness/state /shared/witness/anchor
+        chown -R 65533:65532 /shared/witness/sock /shared/witness/state
+        chown -R 65532:65532 /shared/witness/anchor
+        chmod 0750 /shared/witness/sock /shared/witness/state /shared/witness/anchor
+        chmod 0755 /shared/witness
+        # Private keys stay owner-only: the broker refuses to start on a group- or world-readable key (TM-41 S2).
+        chown -R 65532:65532 /shared/keys
+        chmod 600 /shared/keys/issuer.json /shared/keys/audit.key
+        # The witness key belongs to the witness UID alone, so a compromised broker cannot read it.
+        chown 65533:65533 /shared/keys/witness.key
+        chmod 600 /shared/keys/witness.key
+        chmod 644 /shared/keys/jwks.json /shared/keys/audit.pub /shared/keys/witness.pub /shared/keys/finance.token /shared/keys/hr.token
     volumes:
       - zt_keys:/shared/keys
       - zt_audit:/shared/audit
       - zt_quarantine:/shared/quarantine
+      - zt_witness:/shared/witness
     networks:
       - zt_internal
     restart: "no"
@@ -89,6 +105,8 @@ services:
         condition: service_started
       approver:
         condition: service_started
+      zt-witness:
+        condition: service_started
     cpus: 4.0
     mem_limit: 8g
     deploy:
@@ -127,6 +145,11 @@ services:
       ZT_AUDIT_PUBKEY_PATH: "/var/lib/zt/keys/audit.pub"
       ZT_AUDIT_CHECKPOINT_DIR: "/var/lib/zt/audit/checkpoints"
       ZT_AUDIT_FORMAT: "native"
+      # Split-view evidence (AUDIT D4, TM-34): the broker asks zt-witness to cosign every checkpoint, and writes an
+      # independent copy of each signed checkpoint to the anchor directory on the witness volume. The broker cannot
+      # rewrite either, so a stolen broker key no longer rewrites history silently.
+      ZT_AUDIT_WITNESS_SOCK: "/var/lib/zt/witness/sock/witness.sock"
+      ZT_AUDIT_ANCHOR_DIR: "/var/lib/zt/witness/anchor"
       # Detectors (DETECT §10)
       ZT_DETECTORS: "all"
       ZT_MODELS_DIR: "/opt/zt/models"
@@ -134,6 +157,49 @@ services:
       - zt_keys:/var/lib/zt/keys:ro
       - zt_audit:/var/lib/zt/audit
       - zt_quarantine:/var/lib/zt/quarantine
+      - zt_witness:/var/lib/zt/witness
+    networks:
+      - zt_internal
+    restart: unless-stopped
+    # TM-41 P1: the root filesystem is read-only. Everything the broker must write has its own volume or an
+    # in-memory tmpfs; nothing it writes lands in the image layer.
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=64m
+      - /run:rw,noexec,nosuid,size=8m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # Offline local witness sidecar (AUDIT D4, TM-34). Separate container, separate UID, separate Ed25519 key: it
+  # verifies the broker's C2SP checkpoint and RFC 6962 consistency proof, then appends its own cosignature to an
+  # append-only state file. A split view (two different logs at the same size) or a rollback is rejected here.
+  # It serves a Unix socket on a shared volume and has no network of its own beyond zt_internal.
+  zt-witness:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.witness
+    depends_on:
+      issuer-init:
+        condition: service_completed_successfully
+    entrypoint: ["/usr/local/bin/zt-witness"]
+    command:
+      - --sock
+      - /var/lib/zt/witness/sock/witness.sock
+      - --key
+      - /var/lib/zt/keys/witness.key
+      - --broker-pubkey
+      - /var/lib/zt/keys/audit.pub
+      - --state
+      - /var/lib/zt/witness/state/witness.state
+    user: "65533:65532"
+    volumes:
+      - zt_keys:/var/lib/zt/keys:ro
+      - zt_witness:/var/lib/zt/witness
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=8m
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks:
       - zt_internal
     restart: unless-stopped
@@ -196,6 +262,7 @@ volumes:
   zt_keys:
   zt_audit:
   zt_quarantine:
+  zt_witness:
   acmesim_effects:
 
 networks:

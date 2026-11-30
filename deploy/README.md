@@ -21,10 +21,11 @@ docker compose -f deploy/docker-compose.yml up --build
 
 | Service | Image | Role |
 |---|---|---|
-| `issuer-init` | `Dockerfile.sim` | one-shot: creates the test issuer key and JWKS (`issuer.json`, `jwks.json`), the audit signing keypair (`audit.key`, `audit.pub`) and sample tokens (`finance.token`, `hr.token`) in the `zt_keys` volume, then exits |
+| `issuer-init` | `Dockerfile.sim` | one-shot: creates the test issuer key and JWKS (`issuer.json`, `jwks.json`), the audit signing keypair (`audit.key`, `audit.pub`), the witness keypair (`witness.key`, `witness.pub`) and sample tokens (`finance.token`, `hr.token`) in the `zt_keys` volume, sets the key modes the broker accepts, prepares the witness volume, then exits |
 | `acmesim` | `Dockerfile.sim` | simulated Acme Global MCP tool server, `:9000/mcp`, 26 tools, side-effect ledger at `/var/lib/acmesim/effects.jsonl`. It loads `deploy/demo-inject.json`, which plants one prompt injection in support-inbox message `MSG-003-0004`; remove the `--inject` lines in the compose file for clean data |
 | `approver` | `Dockerfile.sim` | step-up approver stub, `:9001/approve`, mode `deny-all` |
-| `broker` | `Dockerfile.broker` | the broker: MCP on `:8080/mcp`, admin `/readyz` and `/metrics` on `:9090`; limited to 4 vCPU and 8 GB |
+| `broker` | `Dockerfile.broker` | the broker: MCP on `:8080/mcp`, admin `/readyz` and `/metrics` on `:9090`; limited to 4 vCPU and 8 GB. Its root filesystem is read-only, with tmpfs on `/tmp` and `/run`; the audit, quarantine and anchor volumes are its only writable paths. It refuses to start if a key file is group- or world-readable (TM-41 S2) |
+| `zt-witness` | `Dockerfile.witness` | offline witness sidecar (AUDIT D4): its own container, UID 65533 and Ed25519 key. It verifies each of the broker's signed checkpoints (C2SP + RFC 6962 consistency proof) and appends a cosignature to its own state file on the `zt_witness` volume. A rollback or a split view is rejected. The socket is mode `0660`, reachable only by the broker's group |
 | `soc` | `Dockerfile.soc` | read-only SOC dashboard on `:8090`; mounts the audit volume and the keys read-only and reads `http://broker:9090/metrics` |
 | `edge` | `alpine/socat:1.8.0.3` | TCP relay that publishes the broker and the SOC on the host's loopback interface (see below) |
 
@@ -62,14 +63,22 @@ A refused call returns `isError: true` with the verdict in `result._meta["io.zer
 
 ## Verify the audit chain
 
-The broker image includes `/usr/local/bin/zt-verify` and `/usr/local/bin/zt-policy`:
+The broker image includes `/usr/local/bin/zt-verify` and `/usr/local/bin/zt-policy`, and `zt-witness` cosigns every checkpoint. Verify the whole chain, the witness cosignature and the anchor:
 
 ```sh
 docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify check \
   --log /var/lib/zt/audit/audit.jsonl \
   --pubkey /var/lib/zt/keys/audit.pub \
-  --checkpoints /var/lib/zt/audit/checkpoints
+  --checkpoints /var/lib/zt/audit/checkpoints \
+  --witness-pubkey /var/lib/zt/keys/witness.pub \
+  --anchor /var/lib/zt/witness/state/witness.state
 ```
+
+Without the last two flags it checks the local chain and checkpoints only, and a broker key that had been stolen could have rewritten history. With them, the witness state on the `zt_witness` volume contradicts any rewrite.
+
+## Attack theatre
+
+`sh scripts/demo-theatre.sh` runs four scripted scenarios against the running stack (poisoned email to blocked exfiltration, tainted log to sanitised result, cross-agent impersonation to BLOCK, over-limit refund to a denied step-up) and then edits one line of a copy of the audit log to show `zt-verify` naming it. The four scenarios do not need the ML models; see the script header for the `ZT_DETECTORS` subset that runs them model-free.
 
 ## Stop
 

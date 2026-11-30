@@ -8,12 +8,12 @@ Written 2026-11-30 for whoever picks this up next (friend, teammate, or a fresh 
 
 - The broker builds, vets, and the full `go test ./...` suite passes.
 - All **9 threat-model controls that were not built** on 2026-11-30 are now implemented and tested, and the next
-  pass closed three more partial controls. The catalogue is **123 built / 145, 22 partial, 0 not built**
-  (`techspec/THREAT_MODEL.md` §Coverage summary).
+  passes closed six more partial controls (TM-28 P1, TM-33 P1, TM-36 P1, TM-34 P1, TM-41 P1, TM-41 S2). The
+  catalogue is **126 built / 145, 19 partial, 0 not built** (`techspec/THREAT_MODEL.md` §Coverage summary).
 - The architecture diagram (`writeup/architecture.png` / `.svg`, source `writeup/diagram/arch.py` →
   `arcus-architecture.drawio`) was regenerated and now names schema validation, blob decoding, redaction and
   redacted audit args.
-- The remaining work is **not** a rewrite: it is (a) submission artefacts, (b) closing the 22 partial controls,
+- The remaining work is **not** a rewrite: it is (a) submission artefacts, (b) closing the 19 partial controls,
   (c) ML quality on the public email/web/log channels, and (d) polish/demo. `TODO.md` has all of it with file
   pointers.
 
@@ -93,6 +93,7 @@ Decision outcomes: `ALLOW`, `ALLOW_WITH_MONITORING`, `STEP_UP_VALIDATION`, `BLOC
 
 ```sh
 sh scripts/demo.sh                 # site :8090, console :8090/console (see README)
+sh scripts/demo-theatre.sh         # four attack scenarios + audit tamper, against the running stack
 make bench                         # held-out benchmark
 make bench-all                     # whole honest benchmark, one summary
 make gates                         # benchmark gates
@@ -124,9 +125,9 @@ listed in `TODO.md` P1, and in `techspec/THREAT_MODEL.md` “Where the demo depl
 | Item | State |
 |---|---|
 | Code, tests, CI gate | green locally (`go build`, `go vet`, `go test ./...`, `make check`) |
-| Threat model | 42 threats, 145 controls, 123 built / 22 partial / 0 missing, each with a file + test |
+| Threat model | 42 threats, 145 controls, 126 built / 19 partial / 0 missing, each with a file + test |
 | Architecture diagram | regenerated PNG/SVG + editable draw.io and generator script |
-| Proposal | `writeup/PROPOSAL.md` updated to 123/145; PDF not exported yet |
+| Proposal | `writeup/PROPOSAL.md` updated to 126/145; PDF not exported yet |
 | Eval report | **stale** — must be regenerated from `bench/results/` (P0) |
 | Sentinel sandbox / Bronze | blocked externally; no sandbox access yet (P0) |
 | Public repo | must be public before the deadline or the fresh-clone build fails on the model asset (P0) |

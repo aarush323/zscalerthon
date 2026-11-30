@@ -40,6 +40,8 @@ type Proxy struct {
 	Approver           string // sandbox | deny
 	ApproverURL        string
 	AgentTokenFromEnv  string // stdio downstream: ZT_AGENT_TOKEN
+	TLSCertPath        string // ZT_TLS_CERT_PATH: serve the MCP endpoint over TLS (PROXY D12)
+	TLSKeyPath         string // ZT_TLS_KEY_PATH: private key for TLSCertPath
 }
 
 // Identity holds the token verification settings (PROXY D7, D16).
@@ -150,6 +152,11 @@ func Load(get Lookup) (*Config, error) {
 	}
 	p.Approver = r.oneOf("ZT_APPROVER", defApprover, "sandbox", "deny")
 	p.AgentTokenFromEnv = r.str("ZT_AGENT_TOKEN", "")
+	p.TLSCertPath = r.str("ZT_TLS_CERT_PATH", "")
+	p.TLSKeyPath = r.str("ZT_TLS_KEY_PATH", "")
+	if (p.TLSCertPath == "") != (p.TLSKeyPath == "") {
+		r.errs = append(r.errs, errors.New("ZT_TLS_CERT_PATH and ZT_TLS_KEY_PATH must be set together, or neither"))
+	}
 
 	id := &c.Identity
 	id.Source = r.str("ZT_TOKEN_SOURCE", "bearer")

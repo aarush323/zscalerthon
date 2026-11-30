@@ -25,17 +25,18 @@ work, **★** = “goated” / high-demo-value but optional.
       intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a
       "not measured" section with the command for each gap are all in. Container latency is still **not measured**:
       `cmd/zt-bench` has no container target, so the report names the gap and the command.
-- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 123/145 controls).
+- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 126/145 controls).
 - [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
-      SOC console. Script it so it is repeatable (see ★ Demo theatre below).
+      SOC console. The first four are scripted in `sh scripts/demo-theatre.sh` (★ Demo theatre, done); record
+      against that script.
 - [ ] **README pinned SHA + quickstart**: quickstart, one-command demo, verify command and the results table are in
       place. The pinned SHA is still the `PENDING: <commit-sha>` placeholder and is filled at submission, after the
       final commit.
 
-## P1 — close the 22 partial controls
+## P1 — close the 19 partial controls
 
-All are enumerated in `techspec/THREAT_MODEL.md` “Partial (22)”. Grouped by code area. Three were closed on
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (19)”. Grouped by code area. Six were closed on
 2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
 filled).
 
@@ -86,14 +87,18 @@ filled).
       `hasTaskParam` in `internal/gateway/protocol.go`, `TestTaskParamRejected`.
 
 ### Audit, deployment, supply chain
-- [ ] **TM-34 P1 / TM-41 P1 — demo compose: run `zt-witness`, set `ZT_AUDIT_ANCHOR_DIR`, read-only root FS.**
-      Add the witness service to `deploy/docker-compose.yml` and make the broker container read-only with tmpfs.
-      Then the demo actually demonstrates split-view rejection.
+- [x] **TM-34 P1 / TM-41 P1 — demo compose: run `zt-witness`, set `ZT_AUDIT_ANCHOR_DIR`, read-only root FS.**
+      Done. `deploy/Dockerfile.witness` + the `zt-witness` service (own UID 65533, own key, mode-0660 socket);
+      the broker sets `ZT_AUDIT_WITNESS_SOCK` and `ZT_AUDIT_ANCHOR_DIR`, runs `read_only: true` with tmpfs on
+      `/tmp` and `/run`, `cap_drop: [ALL]` and `no-new-privileges`. `scripts/demo-theatre.sh` act 5 shows
+      split-view evidence end to end.
 - [x] **TM-36 P1 — fill `quarantine_sha256`** in the audit record when a result is quarantined
       (`internal/gateway/call.go` + `internal/audit/record.go`). `TestQuarantineSHA256InAuditRecord`.
 - [ ] **TM-40 P1/S1 — training splits by source family, not text hash; record model/embedder by hash in audit.**
       Only two whole sources are held out today. Add the digests to `internal/gateway.Deps.Artefacts`.
-- [ ] **TM-41 S2 — check key file modes** at startup (audit key, policy pubkey, TLS key): refuse group/world-readable.
+- [x] **TM-41 S2 — check key file modes** at startup (audit key, policy pubkey, TLS key): refuse group/world-readable.
+      Done: `internal/config/keymode.go` (`CheckKeyModes`), called from `cmd/broker/main.go` before any key loads.
+      `ZT_TLS_CERT_PATH` / `ZT_TLS_KEY_PATH` also exist now, and their pairing is validated.
 
 ### Tests for controls that are built but untested
 - [x] Rug-pull detection (TM-25): mid-session definition change hides the tool and blocks calls
@@ -190,10 +195,10 @@ drawio -x -f svg -o writeup/architecture.svg writeup/diagram/arcus-architecture.
 
 Pick 1–2, not all. They should be demoable in under 60 seconds and backed by the audit log.
 
-- [ ] **One-command attack theatre**: `sh scripts/demo-theatre.sh` runs four scripted scenarios back to back —
+- [x] **One-command attack theatre**: `sh scripts/demo-theatre.sh` runs four scripted scenarios back to back —
       poisoned email → exfil blocked, tainted log → sanitised, cross-agent impersonation → BLOCK, over-limit refund
-      → STEP-UP — then tampers with the audit log and shows `zt-verify` naming the line. Print a coloured summary;
-      use it for the video.
+      → STEP-UP — then tampers with a copy of the audit log and shows `zt-verify` naming the line. Coloured summary,
+      `--up` / `--down` / `--help`, POSIX `sh`, exit code 0 only when every check passes. Use it for the video.
 - [ ] **SOC console “replay”**: click a decision, see the exact leaves/signals, the policy row, the trust delta, and
       the upstream call timeline (trace waterfall). Add a “verify this record” button that runs the same verifier.
 - [ ] **Policy advisor loop, end to end**: `zt-policy suggest` already proposes a tightening diff from the verified

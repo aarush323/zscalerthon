@@ -43,6 +43,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	// TM-41 S2: key material must not be readable by the group or by other users. Check before anything loads a key,
+	// so the error names the setting and the mode instead of a later, less specific failure.
+	if err := config.CheckKeyModes(cfg.KeyFiles()); err != nil {
+		return err
+	}
 	log := newLogger(cfg.Proxy.LogLevel)
 	brokerID := cfg.Proxy.BrokerID
 	if brokerID == "" {
@@ -154,9 +159,18 @@ func run() error {
 		TokenExtractor: func(r *http.Request) (string, error) { return identity.ExtractBearer(r.Header.Get("Authorization")) },
 		Logger:         log,
 	}, gw).Server()
+	// TLS is terminated here when a deployment supplies a certificate and key (PROXY D12). The key is one of the
+	// files config.CheckKeyModes gated above.
+	tlsEnabled := cfg.Proxy.TLSCertPath != "" && cfg.Proxy.TLSKeyPath != ""
 	errc := make(chan error, 1)
-	go func() { errc <- httpSrv.ListenAndServe() }()
-	log.Info("broker ready", "listen", cfg.Proxy.ListenAddr, "policy_version", snap.BundleVersion)
+	go func() {
+		if tlsEnabled {
+			errc <- httpSrv.ListenAndServeTLS(cfg.Proxy.TLSCertPath, cfg.Proxy.TLSKeyPath)
+			return
+		}
+		errc <- httpSrv.ListenAndServe()
+	}()
+	log.Info("broker ready", "listen", cfg.Proxy.ListenAddr, "policy_version", snap.BundleVersion, "tls", tlsEnabled)
 	select {
 	case err := <-errc:
 		return err

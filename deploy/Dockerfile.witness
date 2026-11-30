@@ -1,0 +1,20 @@
+# syntax=docker/dockerfile:1.7
+# Offline witness sidecar image (techspec/AUDIT.md D4): verifies the broker's signed checkpoints and RFC 6962
+# consistency proofs over a Unix socket, and keeps its own append-only state and Ed25519 key.
+#
+# It is a separate image with its own UID (65533) so a compromise of the broker container does not hand over the
+# witness key: that separation is what makes a full log rewrite detectable (THREAT_MODEL TM-34).
+# Build: docker build -f deploy/Dockerfile.witness -t zt-witness .
+
+FROM golang:1.27-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/zt-witness ./cmd/zt-witness
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/zt-witness /usr/local/bin/zt-witness
+COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
+USER 65533:65532
+ENTRYPOINT ["/usr/local/bin/zt-witness"]
