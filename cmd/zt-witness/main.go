@@ -278,6 +278,12 @@ func listenAndServe(ctx context.Context, srv *Server, logger *slog.Logger, sockP
 		_ = ln.Close()
 		_ = os.Remove(sockPath)
 	}()
+	// The socket carries signed checkpoints and cosignatures, so only the broker and the witness may reach it. The
+	// process umask would otherwise leave it world-connectable on a shared volume (AUDIT D4).
+	if err := os.Chmod(sockPath, 0o660); err != nil {
+		logger.Error("set witness socket mode failed", "sock", sockPath, "error", err)
+		return err
+	}
 
 	logger.Info("zt-witness listening", "sock", sockPath, "state", statePath, "witnessed_size", srv.lastSize)
 	if err := srv.Serve(ctx, ln); err != nil {
