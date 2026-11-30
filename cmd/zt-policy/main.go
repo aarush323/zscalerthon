@@ -1,4 +1,5 @@
-// Command zt-policy validates, tests, signs, verifies, diffs, and manages ZeroTrust MCP policy bundles.
+// Command zt-policy validates, tests, signs, verifies, diffs, suggests tightenings for, and manages ZeroTrust MCP
+// policy bundles.
 package main
 
 import (
@@ -40,6 +41,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return cmdVerify(rest, stdout, stderr)
 	case "diff":
 		return cmdDiff(rest, stdout, stderr)
+	case "suggest":
+		return cmdSuggest(rest, stdout, stderr)
 	case "discover":
 		fmt.Fprintln(stdout, "discover: needs the sandbox")
 		return 0
@@ -62,6 +65,7 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "  sign --key <priv> --key-id <id> --in <yaml> --out <env> Sign policy YAML into DSSE JSON envelope")
 	fmt.Fprintln(w, "  verify --keyring <pub> --in <env>                       Verify DSSE envelope signature and lint payload")
 	fmt.Fprintln(w, "  diff <old.yaml> <new.yaml>                              Compute privilege diff between two policies")
+	fmt.Fprintln(w, "  suggest --log <audit.jsonl> --pubkey <pub> --policy <yaml> --out <yaml>  Propose a monotonic tightening from a verified audit log")
 	fmt.Fprintln(w, "  discover                                                Discover upstream MCP tools (needs the sandbox)")
 }
 

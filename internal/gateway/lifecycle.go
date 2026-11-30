@@ -205,7 +205,7 @@ func (g *Gateway) scanNotification(ctx context.Context, c *call, n *jsonrpc.Mess
 				v.QuarantinePaths = append(v.QuarantinePaths, l.Path)
 			}
 		}
-		if clean, err := detect.Sanitize(n.Params, v, res.SecretValues); err == nil {
+		if clean, err := detect.Sanitize(n.Params, v, res.SecretValues, nil); err == nil {
 			return withParams(n, clean)
 		}
 	}

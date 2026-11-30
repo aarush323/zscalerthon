@@ -133,7 +133,7 @@ func run() error {
 	gw := gateway.New(gateway.Deps{
 		Auth: verifier, Policy: store, Detect: det, Decide: decide.New(tables), Sessions: sessions, Audit: auditor,
 		Upstream: up, Approver: approver, Quarantine: quar, Log: log, BrokerID: brokerID, CallTimeout: cfg.Proxy.CallTimeout,
-		Artefacts: stack.Digests, Tracer: tracing.Tracer, Metrics: metrics,
+		Artefacts: stack.Digests, Tracer: tracing.Tracer, Metrics: metrics, Purify: cfg.Detect.Purify,
 	})
 
 	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, gw.Ready, metrics)

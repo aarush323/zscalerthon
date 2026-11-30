@@ -81,6 +81,7 @@ type Detect struct {
 	ORTLibDir        string // directory containing libonnxruntime.so
 	ArtefactsDir     string
 	DecideTablesPath string
+	Purify           bool // ZT_PURIFY: sentence-level purification of quarantined fields (DETECT §5.5, TRACKER F5)
 }
 
 // Telemetry holds the tracing settings (PROXY D16, D17). They use the standard OpenTelemetry variable names so a
@@ -180,6 +181,7 @@ func Load(get Lookup) (*Config, error) {
 	d.ORTLibDir = r.str("ZT_ORT_LIB_DIR", "/usr/lib")
 	d.ArtefactsDir = r.str("ZT_DETECT_ARTEFACTS_DIR", "/opt/zt/artefacts/detect")
 	d.DecideTablesPath = r.str("ZT_DECIDE_TABLES_PATH", "/opt/zt/artefacts/decide/tables.json")
+	d.Purify = r.boolean("ZT_PURIFY", false)
 
 	r.telemetry(&c.Telemetry)
 

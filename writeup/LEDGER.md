@@ -249,5 +249,12 @@ Formatted for [writeup/LEDGER.md](../writeup/LEDGER.md):
 - **Proof to build:** Declarative policy tests verifying `file_read(/public/...)` vs `file_read(/restricted/...)` vs unrecognized paths, and `ticket_read` (`untrusted`) always resolving to `fail_closed_block`.
 - **Status:** designed.
 
+### L38. Policy advisor that can only tighten (`zt-policy suggest`)
+- **Others:** Progent ([arXiv:2504.11703](https://arxiv.org/abs/2504.11703), see L27) enforces monotonic confinement at runtime. An autoformalization pipeline generates Cedar policies from prompts and MCP schemas with a deterministic parser/schema/contradiction critic ([arXiv:2606.26649](https://arxiv.org/html/2606.26649), via [research/policy-and-audit.md](../research/policy-and-audit.md)). Neither source documents deriving policy changes from the broker's own verified audit log.
+- **Gap:** A policy written before deployment does not learn from what the broker blocks. Auto-generated policy changes can widen privilege or copy attack text into the policy unless something stops them; the sources above do not document a proof step against the policy that is running.
+- **Ours:** `zt-policy suggest` mines four patterns from a log that has passed `audit.Verify`: flagged destinations, detector-only refusals on one argument shape, unused external/admin permissions, and rate breaches against the benign peak. It proposes only constructs the language already has, and runs every change, then the combined proposal, through lint, compile, the declarative tests, `CheckTightening` (structural subset) and `ProbeTightening` (`DiffPrivilege` plus evaluation of both snapshots on every agent × tool × session-flag combination and the test-suite argument maps). If any gate fails it refuses. Only exact host names pass from signal notes into the YAML, and a payload guard refuses output that contains any other note text. It never signs. [POLICY §5.7](../techspec/POLICY.md)
+- **Proof:** `cmd/zt-policy/suggest_test.go` (each pattern on synthetic logs written through `internal/audit`'s writer; tampered-log refusal naming the line; widening changes refused; planted payload text absent from YAML and report) and `internal/policy/monotonic_test.go` (25 widening and narrowing cases). On the `heldout2` held-out log (555 records), one change came out: a `$.to` step-up for two flagged hosts on customer_support `email_send`. 30/30 policy tests pass and `DiffPrivilege` reports narrowed.
+- **Status:** built.
+
 ## Decisions and trust
 *(Entries added with the decide spec.)*

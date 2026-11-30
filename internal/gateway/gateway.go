@@ -82,6 +82,7 @@ type Deps struct {
 	BrokerID    string
 	CallTimeout time.Duration
 	Artefacts   map[string]string // model and table digests recorded in every audit record
+	Purify      bool              // sentence-level purification of quarantined fields (TRACKER F5; ZT_PURIFY)
 	Tracer      trace.Tracer      // nil: tracing off, no spans are created (PROXY D17)
 	Metrics     Observer          // nil: no metrics
 }

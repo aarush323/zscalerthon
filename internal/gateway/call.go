@@ -313,7 +313,14 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 		g.quarantine(ctx, c, clean)
 		return nil, rv, false
 	case core.ActionSanitize:
-		out, err := detect.Sanitize(clean, rv, rres.SecretValues)
+		var purify func(string, string) (string, bool)
+		if g.d.Purify {
+			quar := g.d.Decide.Tables().TQuarantineResp
+			purify = func(_, text string) (string, bool) {
+				return g.d.Detect.Purify(ctx, text, c.facts.SourceType, c.dctx, quar)
+			}
+		}
+		out, err := detect.Sanitize(clean, rv, rres.SecretValues, purify)
 		if err != nil {
 			g.quarantine(ctx, c, clean)
 			return nil, withheldVerdict("integrity.sanitize_failed"), false

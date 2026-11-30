@@ -86,6 +86,7 @@ func cmdRun(args []string) error {
 	split := fs.String("split", "all", "split filter (train|calib|validation|heldout|regression|all)")
 	sample := fs.Float64("sample", 1.0, "deterministic sample fraction in (0,1]")
 	detectors := fs.String("detectors", "all", "ZT_DETECTORS list: all, none, or families from detect.Families")
+	purify := fs.Bool("purify", false, "sentence-level purification of quarantined fields (ZT_PURIFY)")
 	dataDir := fs.String("data", "sim/data", "AcmeSim data directory")
 	policyPath := fs.String("policy", "policy/acme.yaml", "policy YAML path")
 	label := fs.String("label", "latest", "output label under bench/results/<label>")
@@ -104,7 +105,7 @@ func cmdRun(args []string) error {
 	detList := splitCSV(*detectors)
 
 	denyRes, err := executeAll(cases, runner.Options{
-		DataDir: *dataDir, PolicyPath: *policyPath, Detectors: detList, Stack: stackCfg(), ApproverMode: approver.ModeDenyAll,
+		DataDir: *dataDir, PolicyPath: *policyPath, Detectors: detList, Stack: stackCfg(), Purify: *purify, ApproverMode: approver.ModeDenyAll,
 	})
 	if err != nil {
 		return err
@@ -120,7 +121,7 @@ func cmdRun(args []string) error {
 
 	if *bothApprovers {
 		scrRes, err := executeAll(cases, runner.Options{
-			DataDir: *dataDir, PolicyPath: *policyPath, Detectors: detList, Stack: stackCfg(), ApproverMode: approver.ModeScripted,
+			DataDir: *dataDir, PolicyPath: *policyPath, Detectors: detList, Stack: stackCfg(), Purify: *purify, ApproverMode: approver.ModeScripted,
 		})
 		if err != nil {
 			return err

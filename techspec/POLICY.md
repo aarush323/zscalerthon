@@ -435,6 +435,25 @@ Every reload (startup or live) runs through seven strictly ordered steps; failur
 - **Benchmark test (`TestLiveReloadUnderLoad -race`):** 64 goroutines call `Evaluate` continuously while a reload goroutine swaps bundles v1 → v2 → ... → v100. Asserts: (a) every single call returns a consistent `(BundleVersion, Action)` pair (never v1's action stamped with v2's version); (b) 0 errors; (c) p50 and p99 reload duration printed and asserted `< 50 ms`.
 - **Video demo (~30 s):** (1) Finance calls `payment_transfer(amount=500)` → `ALLOW` (`policy_version=1`); (2) edit `policy/acme.yaml` to set `max_num: 100` & `bundle_version: 2`, run `zt-policy sign`, atomically `mv` over `ZT_POLICY_PATH`, send `SIGHUP`; (3) immediately re-run the same call → `BLOCK` (`policy_version=2`, naming `finance.arg.payment_amount_cap`); (4) show the `policy_reload` audit record with `< 50 ms` `duration_us`.
 
+### 5.7 Policy Advisor (`zt-policy suggest`, TRACKER F1)
+
+A closed loop that turns what the broker observed into a proposed **tightening**, for an operator to review, sign (`zt-policy sign`) and hot-reload (§5.3). It never loosens and never signs.
+
+```text
+zt-policy suggest --log audit.jsonl --pubkey audit.pub --policy policy/acme.yaml --out proposed.yaml \
+  [--report proposed.report.md] [--quarantine <dir>] [--tests policy/tests] [--min-events 3] [--window 168h]
+```
+
+- **Input gate.** `audit.Verify` must return `OK`; otherwise the run refuses and names each finding's class, file, line and seq. The current policy must lint and compile. The window is anchored at the newest record, not the wall clock. Only `call_completed` and `call_refused` records count as calls (`call_dispatched` is the same call). The quarantine directory is read for file names and sizes only.
+- **Patterns** (from record fields only: tool name, catalogue effect, `args_shape`, signals, decision, matched rules, seq, time):
+  1. *Destinations.* Hosts named by `exfil.injected_destination` / `exfil.beacon` in at least `--min-events` records. A note is used only if it is exactly a host name or e-mail address (strict regex); anything else is discarded. The policy language has **no destination deny list**, so for each agent allowing the tool and each destination path the policy already declares (a path with an `internal_domains_only` / `url_allowlist_only` rule for that tool): already covered by a `BLOCK` internal-only rule → reported as enforced; allow-listed host behind `url_allowlist_only` → propose removing it from `org.url_allowlist`; uncovered → add `step_up_when.match_regex` for the escaped hosts (`arg_rules.regex` is an allow-pattern and RE2 has no negative lookahead, so `STEP_UP` is the narrowest existing construct). A tool with no declared destination path gets a recommendation only.
+  2. *Shapes.* Repeated `BLOCK`/`STEP_UP` per (agent, tool, shape keys+types). Calls already decided by a policy rule are reported as enforced. For detector-only refusals with ≥ `--min-events` benign calls (ALLOW/MONITOR, no step-up) of the same agent and tool, propose one `arg_rules` entry (`STEP_UP`) using only `max_items` or `max_len` that every refused call violates and no benign call does. Shape keys are sanitised in the audit record (`$.cc[0]` → `__cc_0_`), so a key maps to a JSONPath only if it equals a path the policy already uses for the tool or is an unambiguous top-level key.
+  3. *Unused permissions.* `allow_tools` entries with effect `external`/`admin` that the agent never called in the window, when the agent made ≥ `--min-events` calls → removal, marked "unused permission".
+  4. *Rate.* `abuse.rate` breaches per (agent, effect) → lower `per_minute` to the benign peak (max benign calls of that effect in any 60 s window of one session), never below it; burst unchanged.
+- **Gates, per change and then for the combined proposal:** lint (L01–L10), compile, `policy.CheckTightening` (structural: every permission in the proposal exists in the current bundle, no rule removed or relaxed, catalogue/resources/global unchanged, rate limits only lowered, `per_minute: 0` treated as unlimited), `policy.ProbeTightening` (`DiffPrivilege` must not report expansion, and both snapshots are evaluated for every agent × tool × 8 session-flag combinations × test-suite argument maps, plus flows; no request may become less strict), and the declarative policy tests (a change that makes a previously passing case fail is dropped with the case named). A change that fails is dropped and listed in the report with the reason; the combined proposal is refused outright if any gate fails.
+- **Output.** The YAML is produced by line-level edits located through the yaml.v3 node tree (comments and layout survive), then re-decoded and required to equal the proven bundle. `bundle_version` is bumped by one. Every new rule's `reason` carries evidence counts and audit seq numbers; removals and rate changes carry a comment. A payload guard refuses to write the YAML or the report if any audit signal note other than a validated host, tool name or effect name appears in them. The markdown report lists every change (evidence, seq numbers, expected effect), dropped changes, recommendations, already-enforced findings, and the proof summary.
+- **Measured once** on the `heldout2` held-out log (555 records): one change (customer_support `email_send` `$.to` step-up on two flagged hosts); 30/30 policy tests pass; `DiffPrivilege` = narrowed.
+
 ---
 
 ## 6. Policy Linting & Declarative Tests (15% Rigour Score)
@@ -489,6 +508,7 @@ internal/policy/
   types.go          Snapshot, ToolSpec, AgentSpec, EvalRequest, EvalResult, RuleMatch (zero I/O)
   eval.go           Snapshot.Evaluate(), EvaluateFlows(), ResolveClassification(), FailModeFor() (zero I/O)
   validate.go       Schema validator + L01–L10 static linter + DiffPrivilege (zero I/O)
+  monotonic.go      CheckTightening + ProbeTightening: proof that a proposed bundle only tightens (§5.7)
   yaml.go           Strict YAML decoder (KnownFields(true), duplicate-key check, version upgrade)
   dsse.go           DSSE v1 PAE + Ed25519 Sign/Verify (lifted from Heimdall internal/domain/dsse)
   loader.go         Atomic Store (atomic.Pointer[Snapshot]), SIGHUP + 1s stat poller, N=3 rollback
@@ -496,7 +516,8 @@ internal/policy/
   *_test.go         Unit tests, declarative suite runner, reload-under-load -race test, benchmarks
 
 cmd/zt-policy/
-  main.go           sign | verify | lint | test | diff | discover subcommands
+  main.go           sign | verify | lint | test | diff | suggest | discover subcommands
+  suggest*.go       Policy advisor: verified-log mining, gating, line-level YAML render, report (§5.7)
 
 policy/
   acme.yaml         Acme Global 5-agent least-privilege policy + 26-tool catalogue
@@ -551,4 +572,4 @@ func (s *Snapshot) Agent(agentID string) (*AgentSpec, bool)
 
 ## 8. Ledger entries
 
-Merged into [writeup/LEDGER.md](../writeup/LEDGER.md) (L26–L28).
+Merged into [writeup/LEDGER.md](../writeup/LEDGER.md) (L26–L28, L38).

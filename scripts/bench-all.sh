@@ -13,10 +13,16 @@ cd "$(dirname "$0")/.."
 label=${1:-$(date +%Y-%m-%d)}
 out=bench/results/all-$label
 bin=$(mktemp -d)/zt-bench
-stack="--models-dir models --ort-lib-dir models/lib --artefacts-dir deploy/artefacts/detect"
+# ZT_BENCH_MODELS / ZT_BENCH_ARTEFACTS evaluate a candidate instead of the shipped files (the checksum check then
+# applies only to the shipped models directory).
+models=${ZT_BENCH_MODELS:-models}
+arts=${ZT_BENCH_ARTEFACTS:-deploy/artefacts/detect}
+stack="--models-dir $models --ort-lib-dir models/lib --artefacts-dir $arts"
+# ZT_BENCH_PURIFY=1 turns on sentence-level purification (ZT_PURIFY) for an A/B run.
+[ "${ZT_BENCH_PURIFY:-}" = 1 ] && stack="$stack --purify"
 
-[ -f models/classifier/model.onnx ] || { echo "models/classifier missing: see the classifier release and deploy/classifier.sha256" >&2; exit 1; }
-(cd models/classifier && sha256sum -c --quiet ../../deploy/classifier.sha256)
+[ -f "$models/classifier/model.onnx" ] || [ -f "$models/classifier/model.quant.onnx" ] || { echo "$models/classifier missing: see the classifier release and deploy/classifier.sha256" >&2; exit 1; }
+if [ "$models" = models ]; then (cd models/classifier && sha256sum -c --quiet ../../deploy/classifier.sha256); fi
 CGO_ENABLED=1 go build -tags ORT -o "$bin" ./cmd/zt-bench
 
 if [ -f bench/datasets/benign.jsonl ]; then

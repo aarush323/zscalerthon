@@ -38,6 +38,7 @@ type Options struct {
 	DataDir      string          // default sim/data
 	PolicyPath   string          // default policy/acme.yaml
 	Detectors    []string        // ZT_DETECTORS semantics
+	Purify       bool            // sentence-level purification (ZT_PURIFY)
 	Stack        analysis.Config // models, artefacts and tables; Detectors above takes precedence over Stack.Detectors
 	ApproverMode string          // "deny-all" | "scripted" | "approve-all"
 	Era          string          // default "2026-07-28"
@@ -386,6 +387,7 @@ func (h *Harness) RunCase(c Case) CaseResult {
 		Auth:        verifier,
 		Policy:      h.store,
 		Detect:      h.det,
+		Purify:      h.opt.Purify,
 		Decide:      decide.New(h.tables),
 		Audit:       h.auditor,
 		Upstream:    up,

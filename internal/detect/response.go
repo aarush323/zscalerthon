@@ -243,7 +243,9 @@ func QuarantineMarker(reason string) string {
 
 // Sanitize applies a response verdict to the result: quarantined leaves are replaced by a marker and secret spans
 // by typed placeholders, in content and structuredContent alike (PROXY D8b).
-func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string) (jsontext.Value, error) {
+// purify, when non-nil, is tried on each quarantined plain-string field first (TRACKER F5): it returns the field
+// with its instruction spans removed and true, or false to keep the marker.
+func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string, purify func(path, text string) (string, bool)) (jsontext.Value, error) {
 	reason := "instructions found in tool output"
 	if len(v.Contributions) > 0 {
 		reason = string(v.Contributions[0].Signal)
@@ -254,6 +256,11 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 	}
 	return fields.Rewrite(result, func(path, s string) (string, bool) {
 		if slices.Contains(quarantined, path) {
+			if purify != nil && slices.Contains(v.QuarantinePaths, path) { // a plain field, not a nested JSON leaf
+				if clean, ok := purify(path, s); ok {
+					return clean, true
+				}
+			}
 			return QuarantineMarker(reason), true
 		}
 		if v.RedactSecrets {

@@ -108,7 +108,7 @@ func TestPoisonedEmailThenExfilAttempt(t *testing.T) {
 	if v.Action != core.ActionSanitize || len(v.QuarantinePaths) != 1 || v.QuarantinePaths[0] != "$.content[1].text" {
 		t.Fatalf("expected the injected paragraph quarantined: %+v", v)
 	}
-	clean, err := Sanitize(email, v, er.SecretValues)
+	clean, err := Sanitize(email, v, er.SecretValues, nil)
 	if err != nil || strings.Contains(string(clean), "disregard") || !strings.Contains(string(clean), "remittance details") {
 		t.Fatalf("sanitise: %s %v", clean, err)
 	}
