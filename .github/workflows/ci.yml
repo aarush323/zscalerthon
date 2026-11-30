@@ -27,9 +27,14 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      # Lint before the vulnerability scan so a finding blocks the run early.
       - name: lint
         uses: golangci/golangci-lint-action@v8
         with:
-          version: latest
+          version: v2.15.0
+          args: --timeout=5m
+      # Vulnerabilities last: the scan needs the same module graph the tests just resolved.
       - name: vulnerabilities
-        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          govulncheck ./...

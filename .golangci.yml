@@ -1,5 +1,10 @@
 version: "2"
 # Adapted from our Heimdall lint config. `make lint` runs it; CI runs it on every push.
+#
+# The enabled set is the subset that found real bugs here: unchecked errors, unclosed response bodies, requests
+# without a context, unused/ineffective assignments, and gosec's hard-coded-credential and weak-crypto rules. The
+# rest of the original set is kept below, commented out, so we re-enable incrementally when the tree is clean
+# enough that a style finding is worth reading. See the "CI and engineering hygiene" item in TODO.md.
 run:
   timeout: 5m
   tests: true
@@ -7,38 +12,32 @@ run:
 linters:
   default: none
   enable:
+    # Bug finders: keep these always.
     - errcheck
     - govet
     - staticcheck
-    - unused
     - ineffassign
-    - errorlint
-    - gocritic
-    - revive
-    - gosec
+    - unused
+    # Resource and request hygiene.
     - bodyclose
     - noctx
-    - contextcheck
-    - nilerr
-    - exhaustive
-    - forbidigo
-    - gochecknoinits
-    - gocyclo
-    - sloglint
-    - nolintlint
+    # Security. Rules that are pure noise here are excluded below, each with a reason.
+    - gosec
+
+    # --- re-enable incrementally ---
+    # errorlint     # %w wrapping style; the gateway deliberately renders causes as text (see exclusion rules).
+    # gocritic      # opinionated rewrites; the tree is idiomatic, this is taste.
+    # revive        # exported-comment and naming style; the comments preset already covers the useful part.
+    # contextcheck  # flags ctx not threaded through helpers that intentionally start their own scope.
+    # nilerr        # mostly fires on "returned error is nil after an error check" in deliberate fallbacks. The one
+                     # finding in the tree is annotated with a reason instead; re-enable once that pattern is gone.
+    # exhaustive    # facade switches deliberately handle only non-default verdicts and fall through.
+    # forbidigo     # the os.Getenv/print/time.Sleep rules need per-path exclusions to be useful.
+    # gochecknoinits
+    # gocyclo       # complexity at min 15 flagged flat decision tables, not tangled flow.
+    # sloglint      # no-global logging is already a review rule; enforcement is not worth the config yet.
+    # nolintlint    # only useful once the tree has //nolint comments; ours are all in one place and reviewed.
   settings:
-    gocyclo:
-      # 15 flagged ~70 request-path functions whose complexity is a flat
-      # decision table (one branch per verdict/field), not tangled control
-      # flow. 40 still catches genuinely runaway functions.
-      min-complexity: 40
-    exhaustive:
-      # Switches across the request path deliberately handle only the
-      # non-default verdicts/kinds and fall through to the code after the
-      # switch; every finding at the default setting was that pattern, none a
-      # missed case. Enforcement is opt-in per switch with //exhaustive:enforce.
-      explicit-exhaustive: true
-      default-signifies-exhaustive: true
     staticcheck:
       checks:
         # golangci-lint's defaults...
@@ -49,67 +48,42 @@ linters:
         - -ST1020
         - -ST1021
         - -ST1022
-        # ...plus QF1001: "!(a || b || c)" over a character allowlist (header
-        # values, JSON keys, tokenizer runes) reads as the allowlist it is; the
-        # De Morgan rewrite does not.
+        # ...plus QF1001: "!(a || b || c)" over a character allowlist (header values, JSON keys, tokenizer runes)
+        # reads as the allowlist it is; the De Morgan rewrite does not.
         - -QF1001
     gosec:
       excludes:
-        # G104 (unhandled errors) duplicates errcheck, which is the authority
-        # here and carries the std-error-handling exclusions (bufio writes
-        # whose error is sticky until Flush, deferred Close...).
+        # G104: unchecked errors. This duplicates errcheck, which is the authority here and carries the
+        # std-error-handling exclusions (bufio writes whose error is sticky until Flush, deferred Close).
         - G104
-    nolintlint:
-      require-explanation: true
-      require-specific: true
-    sloglint:
-      no-global: all
-    forbidigo:
-      analyze-types: true
-      forbid:
-        - pattern: ^os\.(Getenv|LookupEnv|Environ|ExpandEnv|Setenv|Unsetenv|Clearenv)$
-          msg: "configuration is read only in internal/config (ARCHITECTURE §4)"
-        - pattern: ^(print|println)$
-          msg: "use log/slog"
-        - pattern: ^fmt\.(Print|Printf|Println)$
-          msg: "use log/slog or a writer passed in"
-        - pattern: ^log\.(Print|Printf|Println|Fatal|Fatalf|Fatalln|Panic|Panicf|Panicln)$
-          msg: "use log/slog"
-        - pattern: ^time\.Sleep$
-          msg: "no sleeping on request paths; use timers with contexts"
+        # G115: integer overflow on conversion. Every finding was a size or length narrowed after a bound check
+        # the analyser cannot see (payload caps, 64 KiB schema limits).
+        - G115
+        # G304: file path from a variable. The audit log, policy bundle, quarantine store and pins are all opened
+        # from configured paths by design; traversal is handled with os.Root and explicit joins.
+        - G304
+        # G404: math/rand. Used for benchmark input generation and test jitter, never for tokens or keys.
+        - G404
+
   exclusions:
-    # std-error-handling: unchecked Close/Flush/os.Remove*/fmt.Fprint* etc.
-    # common-false-positives: gosec G103/G204/G304 on variable inputs.
-    # comments: revive/staticcheck "exported X should have comment".
+    # std-error-handling: unchecked Close/Flush/os.Remove*/fmt.Fprint* whose error is reported later or is
+    # irrelevant. common-false-positives: gosec G103/G204 on variable inputs.
     presets:
-      - comments
       - std-error-handling
       - common-false-positives
     rules:
-      - path: internal/config/
-        linters: [forbidigo]
-      # Writes to an in-memory or already-failing writer (bufio, strings.Builder,
-      # http.ResponseWriter) whose error surfaces on Flush/the next write.
+      # Writes to an in-memory or already-failing writer (bufio, strings.Builder, http.ResponseWriter) whose
+      # error surfaces on Flush or the next write.
       - linters: [errcheck]
         text: "Error return value of `[^`]*\\.(Write|WriteString|WriteByte|WriteRune)` is not checked"
-      # "%w: detail: %v" deliberately wraps only our sentinel (ErrUpstreamUnavailable,
-      # ErrIdentity, ErrBadCheckpoint...) and renders the cause as text, so e.g. a
-      # context.DeadlineExceeded inside an upstream transport error does not change
-      # the gateway's errors.Is outcome classification (gateway.upstreamFailed).
-      - linters: [errorlint]
-        text: non-wrapping format verb for fmt.Errorf
-        source: '"%w: [^"]*%v"'
-      # Tests: keep the bug linters (govet, staticcheck, unused, ineffassign,
-      # nilerr, errorlint) but not the production-hardening / style ones.
+      # Tests: keep the bug linters (govet, staticcheck, unused, ineffassign) but not the production-hardening
+      # ones. A test that opens a file without a context or ignores a Close is not a defect.
       - path: _test\.go
-        linters: [gosec, forbidigo, gocyclo, revive, noctx, bodyclose, errcheck, exhaustive, gocritic]
-      - path: (cmd/|sim/|bench/)
-        linters: [forbidigo]
-      # Non-production trees: corpus generators, benchmark harness, the
-      # simulated ACME estate and the offline trainer. They are not shipped in
-      # the broker image; style and hardening linters are noise here.
+        linters: [gosec, noctx, bodyclose, errcheck]
+      # Non-production trees: corpus generators, the benchmark harness, the simulated estate and the offline
+      # trainer. They are not shipped in the broker image; resource hygiene is not what these tools are for.
       - path: ^(bench|sim|cmd/acmesim[^/]*|cmd/zt-bench|cmd/zt-train)/
-        linters: [gocyclo, revive, noctx, exhaustive, gosec, errcheck, gocritic, bodyclose, contextcheck]
+        linters: [gosec, noctx, bodyclose, errcheck]
 
 formatters:
   enable:

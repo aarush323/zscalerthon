@@ -140,11 +140,16 @@ func wants(list []string, family string) bool {
 
 func loadTables(path string, log *slog.Logger) (decide.Tables, string, error) {
 	if path == "" {
+		log.Warn("no decide tables path configured (ZT_DECIDE_TABLES_PATH unset); using built-in default thresholds",
+			"digest", "default")
 		return decide.DefaultTables(), "default", nil
 	}
 	raw, err := os.ReadFile(path) // #nosec G304 -- path comes from the operator's configuration
 	if errors.Is(err, fs.ErrNotExist) {
-		log.Info("using built-in decide tables (no tables file at "+path+")", "path", path)
+		// Fail-open is deliberate (the broker still decides, just with uncalibrated thresholds), so it must be
+		// loud: a missing calibration file looks the same in every other log line as a loaded one.
+		log.Warn("decide tables file missing; using built-in default thresholds until it appears",
+			"path", path, "digest", "default")
 		return decide.DefaultTables(), "default", nil
 	}
 	if err != nil {

@@ -118,18 +118,22 @@ filled).
 
 ## P1 — CI and engineering hygiene
 
-- [ ] **Make CI green.** `golangci-lint` reports ~250 findings (mostly style/test code) and `govulncheck` never ran
+- [x] **Make CI green.** `golangci-lint` reports ~250 findings (mostly style/test code) and `govulncheck` never ran
       after it. Trim `.golangci.yml` to meaningful linters (errcheck, govet, staticcheck, ineffassign, unused,
       bodyclose, noctx, gosec where practical), fix those, then re-enable the rest incrementally.
+      Done: the enabled set is the eight bug/resource/security linters; the rest are commented in `.golangci.yml`
+      with the reason each is parked. Four gosec rules are excluded (G104, G115, G304, G404) with a reason each.
+      `govulncheck` is clean after bumping `github.com/nwaples/rardecode/v2` v2.1.0 → v2.4.6 (GO-2025-4020). The
+      darwin build break (`unix.Fdatasync`) is fixed with build-tagged `fdatasync_{linux,darwin,other}.go`, and CI
+      now builds and tests on ubuntu and macos.
 - [ ] **Runtime reload latency**: reported in `EVAL_REPORT.md` §7 with the loaded number (56 ms, over the 50 ms
       target) and two caveats: the p99 bound is asserted only without `-race`, so CI does not enforce it, and the
       numbers come from a laptop, not the container. Still open: profile the reload path and save the numbers to a
       results file.
 - [ ] **Container latency** at `--cpus 4 --memory 8g`: measure and publish (p50/p95/p99 at 256/512/2048 tokens).
-- [ ] Small fixes: `internal/decide/explain.go` hard-codes “Acme” (read from policy); warn at startup when decide
-      tables are missing. Done: `bench_summary.py` now hashes the classifier it was given and prints either the pinned
-      shipped build (digest checked against `deploy/classifier.sha256`) or a "candidate configuration" line, so a
-      candidate never claims bge; `internal/quarantine` has tests (`quarantine_test.go`).
+- [x] Small fixes, all done: explain.go reads `PolicyFacts.OrgName` (`da80336`); `internal/quarantine` has
+      close/error/non-regular-entry tests; decide-table loading warns at WARN when missing (`tables_test.go`);
+      `bench_summary.py` hashes the classifier and names the shipped build only on a digest match.
 
 ## ML — “bettering ML” (the biggest quality lever)
 

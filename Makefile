@@ -7,12 +7,20 @@ ZT_BENCH_MODELS ?= models
 ZT_BENCH_ARTEFACTS ?= deploy/artefacts/detect
 BENCH_STACK = --models-dir $(ZT_BENCH_MODELS) --ort-lib-dir $(ZT_BENCH_MODELS)/lib --artefacts-dir $(ZT_BENCH_ARTEFACTS)
 
-.PHONY: all fmt vet test race lint vuln arch check docker-smoke suites bench bench-public bench-ablate bench-perf bench-benign-real gates docker-broker
+.PHONY: all fmt fmt-check vet test race lint vuln arch check tools docker-smoke suites bench bench-public bench-ablate bench-perf bench-benign-real gates docker-broker
 
 all: check
 
 fmt:
 	gofmt -w $(GOFILES)
+
+fmt-check:
+	@unformatted="$$(gofmt -l $(GOFILES))"; if [ -n "$$unformatted" ]; then echo "not gofmt'd:"; echo "$$unformatted"; exit 1; fi
+
+# One-time (or per-toolchain) install of the two tools `lint` and `vuln` call.
+tools:
+	go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest
+	go install golang.org/x/vuln/cmd/govulncheck@latest
 
 vet:
 	$(GO) vet ./...
