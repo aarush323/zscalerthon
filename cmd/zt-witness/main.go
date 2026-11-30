@@ -280,7 +280,7 @@ func listenAndServe(ctx context.Context, srv *Server, logger *slog.Logger, sockP
 	}()
 	// The socket carries signed checkpoints and cosignatures, so only the broker and the witness may reach it. The
 	// process umask would otherwise leave it world-connectable on a shared volume (AUDIT D4).
-	if err := os.Chmod(sockPath, 0o660); err != nil {
+	if err := os.Chmod(sockPath, 0o660); err != nil { //nolint:gosec // G302: group write lets the broker (shared group) connect; others get nothing
 		logger.Error("set witness socket mode failed", "sock", sockPath, "error", err)
 		return err
 	}

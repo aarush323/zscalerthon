@@ -38,7 +38,7 @@ work, **★** = “goated” / high-demo-value but optional.
 
 All are enumerated in `techspec/THREAT_MODEL.md` “Partial (19)”. Grouped by code area. Six were closed on
 2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
-filled).
+filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root) and TM-41 S2 (key-file modes).
 
 ### Detection quality on the request path
 - [ ] **TM-01 P1 — score arguments with ML, not only the structural scorer.** `internal/detect/request.go` sends
