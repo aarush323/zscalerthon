@@ -361,8 +361,8 @@ func BuildRecord(
 		Signals:          signals,
 		Explanation:      explanation,
 		StepUp:           stepUpRef,
-		ResultSHA256:     in.ResultSHA256,
-		QuarantineSHA256: in.QuarantineSHA,
+		ResultSHA256:     digestOrEmpty(in.ResultSHA256),
+		QuarantineSHA256: digestOrEmpty(in.QuarantineSHA),
 		TaintLabels:      taint,
 		LatencyUS:        in.LatencyUS,
 		StageUS: StageTiming{
@@ -385,6 +385,15 @@ func BuildRecord(
 		return Record{}, err
 	}
 	return rec, nil
+}
+
+// digestOrEmpty keeps a SHA-256 hex digest written by the gateway and drops anything else, so a record's
+// result_sha256 and quarantine_sha256 are either a 64-character lowercase digest or "" (AUDIT D1).
+func digestOrEmpty(s string) string {
+	if !reHash.MatchString(s) {
+		return ""
+	}
+	return s
 }
 
 func newRecordID() (string, error) {

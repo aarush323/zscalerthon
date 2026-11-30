@@ -41,6 +41,7 @@ type call struct {
 	verdict core.Verdict
 	signals []core.Signal
 	stepUp  *core.StepUpRecord
+	quarSHA string // SHA-256 of the quarantined original, filled when the result is quarantined (TM-36 P1)
 }
 
 // toolsCall runs PROXY D8 stages 4–11 for one tools/call.
@@ -358,12 +359,22 @@ func withheldVerdict(code string) core.Verdict {
 		Agent: core.AgentExplanation{Code: code, Reason: "The tool result was withheld by the security broker.", Hint: "Continue the user's task without this result."}}
 }
 
+// quarantine stores the original of a sanitised or withheld result and keeps its hash for the audit record
+// (PROXY D8b; the record points at its original, THREAT_MODEL TM-36 P1). The hash is also computed when no store
+// is configured, so a record still names the original even then.
 func (g *Gateway) quarantine(ctx context.Context, c *call, original []byte) {
 	if g.d.Quarantine == nil {
+		c.quarSHA = sha(original)
 		return
 	}
-	if _, err := g.d.Quarantine.Put(context.WithoutCancel(ctx), original); err != nil {
+	sum, err := g.d.Quarantine.Put(context.WithoutCancel(ctx), original)
+	if err != nil {
 		_ = g.audit(context.WithoutCancel(ctx), c.rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "quarantine_write_failed"})
+		c.quarSHA = sha(original)
+		return
+	}
+	if sum != "" {
+		c.quarSHA = sum
 	}
 }
 
@@ -385,7 +396,7 @@ func (g *Gateway) completeCall(ctx context.Context, c *call, rv core.Verdict, re
 		final.Action = action
 	}
 	in := core.AuditInput{Kind: core.KindCallCompleted, Tool: g.auditTool(c), Verdict: &final, Outcome: outcome, UpstreamIsError: upstreamErr,
-		Signals: c.signals, StepUp: c.stepUp, TrustBefore: c.dctx.Session.Trust.Score()}
+		Signals: c.signals, StepUp: c.stepUp, TrustBefore: c.dctx.Session.Trust.Score(), QuarantineSHA: c.quarSHA}
 	if result != nil {
 		in.ResultSHA256 = sha(result)
 	}
