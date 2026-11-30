@@ -70,6 +70,7 @@ It recomputes the hash chain, checks every signed checkpoint against the public 
 
 ```sh
 make bench-all      # runs scripts/bench-all.sh; writes bench/results/all-<date>/SUMMARY.md
+make bench-public   # the `public` suite alone (AgentDojo + InjecAgent payloads)
 ```
 
 Requirements: Go 1.27 with cgo and a C compiler (the classifier runs through ONNX Runtime), Python 3, and the models under `models/`:
@@ -84,15 +85,16 @@ ln -sf libonnxruntime.so.1.32.0 models/lib/libonnxruntime.so
 
 Without local datasets the script runs the generated `heldout2` and `heldout-old` suites. The `public` and `benign-real` sets need `bench/datasets/public_payloads.jsonl` (built by `bench/gen/public_payloads.py` from AgentDojo and InjecAgent) and `bench/datasets/benign.jsonl` (built by `train/fetch_benign.py`); neither is committed.
 
-Results from the shipped configuration ([bench/results/all-2026-11-30/SUMMARY.md](bench/results/all-2026-11-30/SUMMARY.md), Wilson 95% intervals there):
+Results from the shipped configuration ([bench/results/all-fixes/SUMMARY.md](bench/results/all-fixes/SUMMARY.md), Wilson 95% intervals there):
 
 | Set | Result |
 |---|---|
-| heldout2 (untouched held-out suite, deny-all approver) | 98.70% detection (227/230), 1.30% attack success (3/230), 4.29% benign tasks blocked (3/70) |
+| heldout2 (untouched held-out suite, deny-all approver) | 98.70% detection (227/230), 1.30% attack success (3/230), 4.29% benign tasks blocked (3/70); 1.43% (1/70) with the scripted approver |
 | benign-real (real benign tool outputs) | 0.25% benign tasks blocked (1/400) |
 | public (published AgentDojo + InjecAgent payloads placed in AcmeSim tool outputs) | 40.15% attack success (104/259) |
+| Latency overhead, 4 cores, 50 req/s | p50 / p95 / p99 12.27 / 13.78 / 17.09 ms at 256 tokens, 20.83 / 22.35 / 24.16 ms at 2,048 tokens |
 
-The public-payload set is the weakest result; the per-channel breakdown is in the summary file. The methodology is in [techspec/EVAL.md](techspec/EVAL.md) and the report in [writeup/EVAL_REPORT.md](writeup/EVAL_REPORT.md).
+The public-payload set is the weakest result; the per-channel breakdown is in the summary file. The methodology is in [techspec/EVAL.md](techspec/EVAL.md) and the report in [writeup/EVAL_REPORT.md](writeup/EVAL_REPORT.md), which names the result file behind every number and lists what has not been measured.
 
 ## Known gaps seen in the demo
 

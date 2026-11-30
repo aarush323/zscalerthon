@@ -3,7 +3,8 @@
 Technical proposal · Techfest IIT Bombay × Zscaler, ZeroTrust AI · repository `github.com/aarush323/zscalerthon`
 
 **Can this agent be trusted to perform this action on this resource right now, and can we enforce, explain and prove
-that decision?** Arcus answers that question inline, on every Model Context Protocol (MCP) tool call, in about 17 ms.
+that decision?** Arcus answers that question inline, on every Model Context Protocol (MCP) tool call, in 12–21 ms
+at the median and no more than 25 ms at p99 on 4 cores (§8).
 
 ## 1. Approach
 
@@ -16,7 +17,7 @@ assumes it will, and gives every attack two chances to be caught:
    against identity, least-privilege policy, data classification, data flow and provenance, none of which depend on
    how the injection was worded.
 
-On 230 held-out attacks from template families never used in development, 86% were stopped at the action, 9% at both
+On 230 held-out attacks from template families never used in development, 84% were stopped at the action, 11% at both
 stages and 4% at the poisoned output; 98.7% in total (§8). Because the action check is wording-independent, a new
 phrasing of an old attack still fails.
 
@@ -48,8 +49,9 @@ security_investigator and customer_support. Each block lists only the tools that
 
 Everything not listed is denied. The loader is strict (unknown keys and duplicates are errors), a static linter
 checks ten rule classes, and 30 declarative policy tests run in CI. Bundles are signed (DSSE, Ed25519); a reload is
-validated first and then swapped atomically, so no call ever sees half a policy. Measured: reload p99 under 50 ms with
-64 workers deciding throughout and zero mixed-version decisions. `zt-policy diff` reports whether a change widens or
+validated first and then swapped atomically, so no call ever sees half a policy. Measured: reload p99 27–44 ms with
+64 workers deciding throughout and zero mixed-version decisions. With other load on the machine p99 reaches 56 ms,
+over the 50 ms target; the report says so rather than hiding it. `zt-policy diff` reports whether a change widens or
 narrows each agent's privilege, and every reload is written to the audit log with that diff.
 
 ## 4. Broker architecture
@@ -114,8 +116,8 @@ that triggered them, the policy rule, trust before and after, and the time spent
 Each decision is one canonical JSON line (RFC 8785) carrying the SHA-256 of the previous line. Every 100 records or 5
 seconds, a checkpoint over a Merkle tree of the records is signed with Ed25519, and an optional external witness
 co-signs it. `zt-verify` checks the chain, the checkpoints and the signatures offline and names the first bad line
-and the class of tampering: edit, insertion, deletion, reordering, truncation or forged checkpoint (all 15 tamper
-attacks in the test suite detected). Records carry OCSF 6003 fields, and `zt-verify export` produces OCSF API Activity or Detection Finding
+and the class of tampering: edit, insertion, deletion, reordering, truncation or forged checkpoint (all 13 tamper
+attacks in the 16-case suite detected). Records carry OCSF 6003 fields, and `zt-verify export` produces OCSF API Activity or Detection Finding
 events for any SIEM. The SOC console re-verifies the chain every five seconds with the same library.
 
 ## 8. Results
@@ -128,9 +130,9 @@ Shipped configuration, measured on suites never used for tuning; Wilson 95% inte
 | Attack success, held-out | 1.3% (3/230); utility under attack 100% (45/45) |
 | False blocks, 400 real benign tasks | 0.25% (1/400); 0 step-ups in 524 calls |
 | False blocks, held-out benign | 1.43% (1/70) with the approver in the loop |
-| Latency overhead, 4 cores, 50 req/s | p50 12.3 ms, p99 17.1 ms (256 tokens); p99 24.2 ms (2,048 tokens) |
-| Policy hot reload | p99 under 50 ms, 0 mixed decisions |
-| Tamper detection | 15 of 15 tamper attacks detected |
+| Latency overhead, 4 cores, 50 req/s | 256 tokens p50 12.27 / p95 13.78 / p99 17.09 ms; 2,048 tokens p50 20.83 / p95 22.35 / p99 24.16 ms |
+| Policy hot reload | p99 27–44 ms idle, 56 ms under load (target 50 ms); 0 mixed decisions |
+| Tamper detection | 13 of 13 tamper attacks detected |
 
 ## 9. What is new
 
