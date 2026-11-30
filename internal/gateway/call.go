@@ -61,6 +61,12 @@ func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
 		g.unknownAgent(ctx, rc, out)
 		return
 	}
+	release, ok := g.limits.acquire(rc.principal.AgentID)
+	if !ok {
+		g.protocolError(ctx, rc, out, jsonrpc.CodeServerBusy, "too many tool calls in flight; retry shortly", 429)
+		return
+	}
+	defer release()
 	if g.pins.Empty() {
 		g.fetchPins(ctx, rc)
 	}
@@ -89,6 +95,9 @@ func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionVie
 			id = "integrity.tool_poisoned"
 		}
 		c.signals = append(c.signals, core.Signal{ID: id, Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true, Rule: "pins/" + pin.Hash[:12]})
+	}
+	if s := g.argsSignal(c.p.Name, c.p.Arguments); s != nil { // arguments must match the pinned inputSchema
+		c.signals = append(c.signals, *s)
 	}
 	t0 := g.d.Now()
 	_, sp := g.stage(ctx, rc, "req_detect")
@@ -202,6 +211,13 @@ func (g *Gateway) finishRefused(ctx context.Context, c *call, out Responder) {
 
 func (g *Gateway) auditTool(c *call) *core.AuditTool {
 	t := &core.AuditTool{Name: c.p.Name, Effect: c.facts.Effect, Class: c.facts.Class, ArgsSHA256: sha(c.p.Arguments), ArgsShape: argsShape(c.p.Arguments)}
+	if g.d.IncludeRedactedArgs {
+		redact := func(string) string { return "" }
+		if g.d.Detect != nil {
+			redact = g.d.Detect.Redact
+		}
+		t.ArgsRedacted = argsPreview(c.p.Arguments, redact)
+	}
 	if pin, ok := g.pins.Tool(c.p.Name); ok {
 		t.DefHash = pin.Hash
 	}
@@ -279,6 +295,9 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	// A classifier failure or timeout degrades to the deterministic verdict with the scope marked untrusted and a
 	// MONITOR floor (below): the classifier is evidence, not the prevention layer, so its absence must not turn
 	// into a false block, and forcing it to time out removes only that layer (PROXY D14).
+	if s := g.outputSignal(c.p.Name, clean); s != nil { // structuredContent must match the pinned outputSchema
+		rres.Signals = append(rres.Signals, *s)
+	}
 	revealSecrets := c.allow != nil && c.allow.RevealSecrets
 	rv := g.d.Decide.Decide(decide.Facts{Phase: decide.Response, AgentID: rc.principal.AgentID, Tool: c.facts, Signals: rres.Signals,
 		Leaves: rres.Leaves, FreeTextBytes: rres.FreeTextBytes, HasSecrets: rres.HasSecrets, Policy: decide.PolicyFacts{RevealSecret: revealSecrets}})

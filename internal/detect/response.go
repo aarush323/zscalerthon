@@ -3,6 +3,7 @@ package detect
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"slices"
@@ -270,6 +271,12 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 			inner[outer] = append(inner[outer], p[len(outer)+len(fields.NestedMarker):])
 		}
 	}
+	blobs := map[string]bool{} // base64 blobs whose decoded text was quarantined: replaced whole, re-encoded
+	for _, p := range v.QuarantinePaths {
+		if strings.HasSuffix(p, fields.BlobMarker) {
+			blobs[strings.TrimSuffix(p, fields.BlobMarker)] = true
+		}
+	}
 	marker := QuarantineMarker(reason)
 	var withheld []string // original text of every quarantined value, to find its copies elsewhere in the result
 	replace := func(path, s string) string {
@@ -282,6 +289,10 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 		return marker
 	}
 	out, err := fields.Rewrite(result, func(path, s string) (string, bool) {
+		if blobs[path] {
+			withheld = append(withheld, s)
+			return base64.StdEncoding.EncodeToString([]byte(marker)), true
+		}
 		if slices.Contains(quarantined, path) {
 			// MCP servers often return a JSON document inside a text item: replace only the flagged fields of that
 			// document and keep the rest, instead of the whole item (PROXY D8b, utility under attack).

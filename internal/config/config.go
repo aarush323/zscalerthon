@@ -26,6 +26,8 @@ type Proxy struct {
 	UpstreamEnvPass    []string
 	UpstreamTokenPath  string
 	CallTimeout        time.Duration
+	MaxInflight        int // ZT_MAX_INFLIGHT: tool calls in flight across all agents (THREAT_MODEL TM-31)
+	MaxInflightAgent   int // ZT_MAX_INFLIGHT_PER_AGENT
 	QuarantineDir      string
 	QuarantineMaxBytes int64
 	ShutdownGrace      time.Duration
@@ -127,6 +129,8 @@ func Load(get Lookup) (*Config, error) {
 	p.UpstreamEnvPass = r.list("ZT_UPSTREAM_ENV_PASSTHROUGH")
 	p.UpstreamTokenPath = r.str("ZT_UPSTREAM_TOKEN_PATH", "")
 	p.CallTimeout = r.dur("ZT_CALL_TIMEOUT", 28*time.Second)
+	p.MaxInflight = int(r.int64("ZT_MAX_INFLIGHT", 256))
+	p.MaxInflightAgent = int(r.int64("ZT_MAX_INFLIGHT_PER_AGENT", 32))
 	p.QuarantineDir = r.str("ZT_QUARANTINE_DIR", "/var/lib/zt/quarantine")
 	p.QuarantineMaxBytes = r.int64("ZT_QUARANTINE_MAX_BYTES", 256<<20)
 	p.ShutdownGrace = r.dur("ZT_SHUTDOWN_GRACE", 10*time.Second)

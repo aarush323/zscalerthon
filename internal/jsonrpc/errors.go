@@ -14,6 +14,7 @@ const (
 	CodeUnsupportedProto = -32022 // MCP-reserved: unsupported protocol version
 	CodeIdentityRejected = -33001 // broker: identity failure on stdio
 	CodeRefused          = -33003 // broker: refused resources/read, prompts/get, completion/complete
+	CodeServerBusy       = -33004 // broker: concurrency cap reached; retryable
 )
 
 // Error is a JSON-RPC error object.

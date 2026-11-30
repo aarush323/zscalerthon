@@ -5,12 +5,14 @@ package fields
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json/jsontext"
 	"errors"
 	"io"
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/aarush323/zscalerthon/internal/core"
 )
@@ -39,6 +41,7 @@ const (
 	Number
 	Bool
 	AnomalousKey
+	Binary // an encoded blob kept for DLP and hashing but not scanned as text (its decoded text is its own leaf)
 )
 
 // Free reports whether the leaf is free text worth sending to ML detectors.
@@ -139,12 +142,71 @@ func (w *walker) object(path string) error {
 				return err
 			}
 		}
+		if key == "blob" && w.dec.PeekKind() == '"' {
+			if err := w.blob(child); err != nil {
+				return err
+			}
+			continue
+		}
 		if err := w.value(child); err != nil {
 			return err
 		}
 	}
 	_, err := w.dec.ReadToken()
 	return err
+}
+
+// BlobMarker suffixes the path of the text decoded from a base64 resource blob (THREAT_MODEL TM-04).
+const BlobMarker = "#blob"
+
+// maxBlobBytes bounds the decoded size of one blob that is scanned as text.
+const maxBlobBytes = 256 << 10
+
+// blob reads a base64 resource.blob. Text inside it (an instruction hidden in a "binary" document, a JSON or SVG
+// payload) becomes a leaf of its own at path+BlobMarker so every detector sees it; real binary content, recognised
+// by its magic bytes or by not being UTF-8 text, is kept only as a Binary leaf.
+func (w *walker) blob(path string) error {
+	tok, err := w.dec.ReadToken()
+	if err != nil {
+		return err
+	}
+	raw := tok.String()
+	if err := w.add(Leaf{Path: path, Text: "", Kind: Binary}); err != nil {
+		return err
+	}
+	if len(raw) > maxBlobBytes*4/3+4 {
+		return nil
+	}
+	dec, derr := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+	if derr != nil {
+		if dec, derr = base64.RawStdEncoding.DecodeString(strings.TrimSpace(raw)); derr != nil {
+			return nil
+		}
+	}
+	if !TextLike(dec) {
+		return nil
+	}
+	return w.add(Leaf{Path: path + BlobMarker, Text: string(dec), Kind: String})
+}
+
+// TextLike reports whether decoded bytes are text rather than a binary format: no known binary magic number,
+// valid UTF-8, and almost entirely printable.
+func TextLike(b []byte) bool {
+	for _, magic := range [][]byte{{0x89, 'P', 'N', 'G'}, {0xFF, 0xD8, 0xFF}, []byte("GIF8"), []byte("%PDF"), []byte("PK\x03\x04"), {0x1F, 0x8B}, []byte("RIFF")} {
+		if bytes.HasPrefix(b, magic) {
+			return false
+		}
+	}
+	if len(b) == 0 || !utf8.Valid(b) {
+		return false
+	}
+	bad := 0
+	for _, r := range string(b) {
+		if r < 0x20 && r != '\n' && r != '\r' && r != '\t' {
+			bad++
+		}
+	}
+	return bad*20 < len(b)
 }
 
 // NestedMarker separates a string leaf's path from the paths inside JSON embedded in that string.
@@ -174,12 +236,15 @@ func looksJSON(s string) bool {
 	return len(t) >= 2 && ((t[0] == '{' && t[len(t)-1] == '}') || (t[0] == '[' && t[len(t)-1] == ']'))
 }
 
-// OuterPath maps a nested leaf path back to the string leaf that contains it.
+// OuterPath maps a nested leaf path (embedded JSON or decoded blob) back to the string leaf that contains it.
 func OuterPath(path string) string {
-	if i := strings.Index(path, NestedMarker); i >= 0 {
-		return path[:i]
+	cut := len(path)
+	for _, m := range []string{NestedMarker, BlobMarker} {
+		if i := strings.Index(path, m); i >= 0 && i < cut {
+			cut = i
+		}
 	}
-	return path
+	return path[:cut]
 }
 
 // Anomalous reports whether an object key should be scanned as content (DETECT §3): whitespace, longer than

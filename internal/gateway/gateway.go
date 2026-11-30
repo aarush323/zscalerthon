@@ -85,14 +85,21 @@ type Deps struct {
 	Purify      bool              // sentence-level purification of quarantined fields (TRACKER F5; ZT_PURIFY)
 	Tracer      trace.Tracer      // nil: tracing off, no spans are created (PROXY D17)
 	Metrics     Observer          // nil: no metrics
+	// IncludeRedactedArgs fills short DLP-redacted argument previews into audit records (THREAT_MODEL TM-36 S1;
+	// ZT_AUDIT_INCLUDE_REDACTED_ARGS). Off by default: audit records then carry args_sha256 and args_shape only.
+	IncludeRedactedArgs bool
+	// MaxInflight and MaxInflightPerAgent cap tool calls in flight (THREAT_MODEL TM-31); 0 means 256 and 32.
+	MaxInflight, MaxInflightPerAgent int
 }
 
 // Gateway runs the pipeline. Safe for concurrent use.
 type Gateway struct {
 	d        Deps
 	pins     *PinSet
-	flagged  flaggedSet // destinations named in poisoned tool definitions and server instructions (all scopes)
-	sessions sync.Map   // downstream session key -> *sessionInfo (stateful era)
+	schemas  *schemaCache // compiled input/output schemas of pinned tools (THREAT_MODEL TM-18, TM-05)
+	limits   *limiter     // tool calls in flight, globally and per agent (THREAT_MODEL TM-31)
+	flagged  flaggedSet   // destinations named in poisoned tool definitions and server instructions (all scopes)
+	sessions sync.Map     // downstream session key -> *sessionInfo (stateful era)
 	counter  atomic.Uint64
 	inflight sync.Map // upstream request id string -> context.CancelFunc
 	byClient sync.Map // stream/session + client id -> upstream id string (for notifications/cancelled)
@@ -119,7 +126,7 @@ func New(d Deps) *Gateway {
 	if d.Metrics == nil {
 		d.Metrics = nopObserver{}
 	}
-	return &Gateway{d: d, pins: newPinSet(), tracing: d.Tracer != nil}
+	return &Gateway{d: d, pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(d.MaxInflight, d.MaxInflightPerAgent), tracing: d.Tracer != nil}
 }
 
 // Ready reports whether the gateway can serve (PROXY D17); the admin server calls it.

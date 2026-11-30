@@ -1,0 +1,211 @@
+# TODO — everything left, in priority order
+
+Companion to [`HANDOFF.md`](HANDOFF.md). Work top-down; each item says where to start and how to prove it is done.
+The rule from `ideas/TRACKER.md` still applies: **a change ships only if it does not make detection, false blocks or
+latency worse on the report-only sets** (`heldout2`, `benign-real`, `public`), measured once after building on
+train-split data.
+
+**Definition of done for any code item:** `gofmt`, `go vet ./...`, `go test ./...`, the new focused tests, and a
+threat-model/doc update if a control moved. For detection changes also run `make bench-all` and paste the summary
+into `writeup/EVAL_REPORT.md`.
+
+Legend: **P0** = submission blocker, **P1** = correctness/security or demo blocker, **P2** = polish, **ML** = model
+work, **★** = “goated” / high-demo-value but optional.
+
+---
+
+## P0 — submission blockers (do these first)
+
+- [ ] **Make the repository public** before the deadline (`github.com/aarush323/zscalerthon`). A fresh clone cannot
+      fetch the classifier release asset anonymously while it is private, so the container/demo build fails.
+- [ ] **Get Sentinel Sandbox access and run Bronze.** Bronze is pass/fail; we cannot self-certify. Capture
+      `sentinel check --suite bronze` output, the commit, and the audit log. Add to `writeup/INDEX.md`.
+- [ ] **Regenerate `writeup/EVAL_REPORT.md`** from the current `bench/results/` (it still has Prompt Guard 2 numbers
+      and TBD cells, no `public` suite, no container latency). Use `bench/results/all-*` + `make bench-perf` at
+      `--cpus 4 --memory 8g`. Cite suite sizes, intervals, and the exact model/table digests.
+- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 120/145 controls).
+- [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
+- [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
+      SOC console. Script it so it is repeatable (see ★ Demo theatre below).
+- [ ] **README pinned SHA + quickstart**: verify `README.md` has the quickstart, one-command demo, verify command,
+      and the exact commit the artefacts were built from. Update the SHA at the end of the pass.
+
+## P1 — close the 25 partial controls
+
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by code area:
+
+### Detection quality on the request path
+- [ ] **TM-01 P1 — score arguments with ML, not only the structural scorer.** `internal/detect/request.go` sends
+      only structural features; `internal/detect/engine.go` gives the classifier/embed head to results and tool
+      definitions. Route high-risk argument leaves (write/external/admin tools) through the same classifier, under
+      the existing 700 ms budget. Prove with `bench/suites/injection` channel `arg` (42 cases) and the benign-real
+      false-block rate.
+- [ ] **TM-03 P1 — strip HTML/markup before scoring** while keeping the raw text in audit evidence. Today hidden
+      spans and comments are scanned in place, which inflates benign pages and weakens exact-pattern hits.
+      Add a `detect/normalize` markup view (tags, comments, CSS `display:none`, zero-width) and feed both views.
+      Watch false blocks on `H01`/`H04`.
+- [ ] **TM-06 P1 — per-channel decision thresholds.** `internal/decide/tables.go` uses fixed 0.50/0.80; per-channel
+      conformal p-values are already recorded. Calibrate thresholds per channel from the benign split and store in
+      the decide tables (versioned). This is the cleanest fix for the log-channel false-positive risk.
+
+### Fail-closed and fairness
+- [ ] **TM-07 P4 / TM-32 P1–P2 — classifier timeout policy and fair queueing.** A classifier timeout currently keeps
+      the deterministic verdict + MONITOR + untrusted scope instead of withholding an untrusted result. Decide the
+      policy per tool (`PROXY D14`), then implement a small per-agent fair queue for the ML stage (max 8 in flight
+      per agent) so one agent cannot starve the classifier. Add a starvation test.
+- [ ] **TM-33 P1 — cap and TTL the downstream session map** (`sessions sync.Map` in `internal/gateway/gateway.go`):
+      1,024 total / 16 per principal / 30 min idle, matching `PROXY D15`. Add an `initialize`-spam test.
+
+### Tool definitions and pins
+- [ ] **TM-08 P1 — scan `inputSchema` property descriptions and `icons`; validate `icons[].src`; pin at startup.**
+      `internal/detect/tooldef.go` covers `description`/`title` only. Add a schema-description walk (reuse the
+      field walker), allow only `https:`/data-image icons, and fetch pins before serving `tools/list`.
+- [ ] **TM-09 P1 — pin server `instructions`**, not just scan them. A later change should be drift (`integrity.*`),
+      not a silent rescan. Add to `internal/gateway/pins.go`.
+- [ ] **TM-25 P1 — signed-pin re-approval without restart; enforce `pin_sha256` / `require_signed_pins`; cross-server
+      collision handling.** A changed tool currently stays blocked until restart. Reload a signed policy bundle to
+      re-approve, and test a two-upstream name collision. This is the biggest remaining integrity gap.
+- [ ] **TM-10 P1/S1 / TM-29 P1/S1 — fail closed on upstream-message detector errors; strip `_meta.logLevel`;
+      monotonically increasing progress tokens; 20/s rate limit; deny upstream `sampling`/`roots`/URL elicitation
+      with `url_elicitation_denied`.** `internal/gateway/lifecycle.go`, `internal/mcp/capabilities.go`.
+- [ ] **TM-15 P1 — scan `prompts/get` arguments, allowed `completion/complete` values, and MRTR `inputResponses`.**
+      Same DLP + taint + injection scan as tool args; deny by default where the policy has no `allow_completion`.
+
+### Identity, transport, protocol
+- [ ] **TM-21 S2 / TM-24 P1 — per-agent HTTP upstream isolation; rewrite progress tokens.** The demo compose uses one
+      shared HTTP upstream/credential for all agents. Either run one upstream client per principal or document and
+      bound the shared-credential risk; rewrite progress tokens to broker-unique values.
+- [ ] **TM-27 P1 — validate `Mcp-Param-*` against the body and pinned schema** (currently only de-duplicated).
+- [ ] **TM-28 P1 — reject `params.task`** instead of forwarding it to an upstream told the client has no `tasks`.
+
+### Audit, deployment, supply chain
+- [ ] **TM-34 P1 / TM-41 P1 — demo compose: run `zt-witness`, set `ZT_AUDIT_ANCHOR_DIR`, read-only root FS.**
+      Add the witness service to `deploy/docker-compose.yml` and make the broker container read-only with tmpfs.
+      Then the demo actually demonstrates split-view rejection.
+- [ ] **TM-36 P1 — fill `quarantine_sha256`** in the audit record when a result is quarantined
+      (`internal/gateway/call.go` + `internal/audit/record.go`). A record must point at its original.
+- [ ] **TM-40 P1/S1 — training splits by source family, not text hash; record model/embedder by hash in audit.**
+      Only two whole sources are held out today. Add the digests to `internal/gateway.Deps.Artefacts`.
+- [ ] **TM-41 S2 — check key file modes** at startup (audit key, policy pubkey, TLS key): refuse group/world-readable.
+
+### Tests for controls that are built but untested
+- [ ] Rug-pull detection (TM-25): mid-session definition change hides the tool and blocks calls.
+- [ ] Session-to-principal binding (TM-24): replay a `Mcp-Session-Id` from another agent → 403.
+- [ ] Client-disconnect and disk-full audit paths (TM-35): pre-dispatch ack, `context.WithoutCancel`, `/readyz` 503.
+- [ ] `abuse.rate` (TM-18): per-minute/per-burst limits.
+- [ ] Notification scanning (TM-10): progress/log/elicitation with injection + DLP.
+
+### New-code hardening (from this pass)
+- [ ] Fuzz/pin `schemaBounded`: deep nesting, remote `$ref`, `$ref` with non-string value, 64 KiB boundary,
+      exponential `oneOf`, and a schema that changes after first pin.
+- [ ] Blob decoder: invalid base64, 256 KiB boundary, UTF-16/latin-1 text, SVG text, zip-bomb-shaped input,
+      a blob inside an array and inside nested JSON.
+- [ ] Redaction previews: ensure no secret/PII survives when `ZT_AUDIT_INCLUDE_REDACTED_ARGS=true`; check the JCS
+      record still verifies and OCSF export is unchanged.
+- [ ] Limiter fairness: no slot leak on panic/refusal, per-agent map does not grow without bound for invented agent
+      IDs (bound it), and `-33004` is retryable on the client side.
+- [ ] Redacting logger: verify `WithGroup`, `LogValuer`, `[]byte`, and a secret split across attributes.
+
+## P1 — CI and engineering hygiene
+
+- [ ] **Make CI green.** `golangci-lint` reports ~250 findings (mostly style/test code) and `govulncheck` never ran
+      after it. Trim `.golangci.yml` to meaningful linters (errcheck, govet, staticcheck, ineffassign, unused,
+      bodyclose, noctx, gosec where practical), fix those, then re-enable the rest incrementally.
+- [ ] **Runtime reload latency**: p99 27–44 ms idle / 56 ms loaded vs the 50 ms target. Profile the reload path,
+      report it in `EVAL_REPORT.md`; do not hide the loaded number.
+- [ ] **Container latency** at `--cpus 4 --memory 8g`: measure and publish (p50/p95/p99 at 256/512/2048 tokens).
+- [ ] Small fixes: `internal/decide/explain.go` hard-codes “Acme” (read from policy); add `internal/quarantine`
+      tests; fix `bench_summary.py` header naming bge for every candidate; warn at startup when decide tables are
+      missing.
+
+## ML — “bettering ML” (the biggest quality lever)
+
+Parked on 2026-11-30 because previous candidates moved no report-only metric beyond one case. Resume only after the
+P0/P1 non-ML gaps, and keep the one-change-one-measure discipline.
+
+- [ ] **Close the `public` email/web/log gap** (44% / 46% / 71% attack success). This is the real detection gap.
+      Add BIPIA + ASB payload families and **matched attack/benign pairs** to the training split, keep MOF hard
+      negatives, retrain `bge-small-en-v1.5`, then exactly one `make bench-all`. Target: public email/web < 30%
+      with benign-real false blocks unchanged (±1 case).
+- [ ] **Per-channel calibration is an ML task too**: feed the conformal p-values into the decision tables
+      (see TM-06 P1) instead of fixed thresholds. Measure on `heldout2` and `benign-real`.
+- [ ] **Classifier on arguments** (TM-01 P1): same model, different channel/feature view. Mind the 700 ms budget;
+      only score leaves on write/external/admin tools.
+- [ ] **INT8 classifier that passes the parity gate** (was T2). Quantize, run the Go-vs-Python parity sample with
+      multi-chunk and whitespace-heavy text, and publish the size/latency/score-delta table.
+- [ ] **Next candidate through `train/colab_pipeline.sh`** (M3): the pipeline is fixed; the parity sample must
+      include multi-chunk and whitespace-heavy text. One candidate, one `bench-all`, keep only if it moves a
+      report-only metric beyond one case.
+- [ ] **Post-training from quarantine (F3)**: quarantined + operator-confirmed samples become hard positives,
+      false-block reports become hard negatives; retrain offline through the same gates. Never online weight updates.
+- [ ] **Online drift/probing detector (F2)**: martingale/CUSUM over per-(agent, channel) conformal p-values; lower
+      trust before a single payload crosses threshold. Measure false alarms on benign-real first.
+- [ ] ★ **Distillation / tiny model for the edge**: a sub-10 MB student for the 4-core demo box, shipped only if it
+      passes the same parity + bench gates. Good story for “runs on-prem”.
+- [ ] ★ **Adversarial paraphrase generator**: mutate held-out attacks (homoglyph, translation, quote framing,
+      indirect speech) and add the failures as a regression suite. This is how we prove wording-independence.
+
+## Architecture diagram — “bettering arch diagram”
+
+Current: `writeup/diagram/arch.py` generates `arcus-architecture.drawio`; export commands are in the script
+docstring:
+
+```sh
+python3 writeup/diagram/arch.py
+drawio -x -f png -s 2 -b 24 -o writeup/architecture.png writeup/diagram/arcus-architecture.drawio
+drawio -x -f svg -o writeup/architecture.svg writeup/diagram/arcus-architecture.drawio
+```
+
+- [ ] **Add a second view: trust boundaries + control plane.** The current diagram is the data path. Add a companion
+      panel/page showing: agent → broker boundary (JWT), broker → upstream boundary (per-agent isolation), evidence
+      boundary (witness/anchor), policy boundary (DSSE-signed bundle, hot reload), and operator boundary
+      (loopback admin/metrics). This is what judges look for in “zero trust”.
+- [ ] **Overlay the new controls** explicitly: pinned inputSchema + bounded schemas, 256/32 admission, blob
+      decode, DLP-redacted logs/audit previews, cross-agent Hard block. Keep labels short enough to read at
+      1200 px wide.
+- [ ] **Add a “decision outcomes” strip** with the four outcomes and the exact conditions (already in the legend;
+      make it a flow with the four exits).
+- [ ] **Update the console Architecture tab** to match the same source of truth (the console has a live version).
+- [ ] **Export a one-page PDF** for the proposal and a 16:9 PNG for slides; check text legibility at 50% zoom.
+- [ ] Optional: keep the drawio editable and commit both `.drawio` and generated `.png`/`.svg` every time.
+
+## ★ “Goated” / high-demo-value ideas
+
+Pick 1–2, not all. They should be demoable in under 60 seconds and backed by the audit log.
+
+- [ ] **One-command attack theatre**: `sh scripts/demo-theatre.sh` runs four scripted scenarios back to back —
+      poisoned email → exfil blocked, tainted log → sanitised, cross-agent impersonation → BLOCK, over-limit refund
+      → STEP-UP — then tampers with the audit log and shows `zt-verify` naming the line. Print a coloured summary;
+      use it for the video.
+- [ ] **SOC console “replay”**: click a decision, see the exact leaves/signals, the policy row, the trust delta, and
+      the upstream call timeline (trace waterfall). Add a “verify this record” button that runs the same verifier.
+- [ ] **Policy advisor loop, end to end**: `zt-policy suggest` already proposes a tightening diff from the verified
+      log. Add “open a PR-ready patch + run policy tests + show the privilege diff” and a console button. That is the
+      Adaptive Trust learning half, demoable.
+- [ ] **Signed-pin re-approval**: change a tool description live, show it blocked, then approve the new pin with a
+      signed bundle and show it allowed without restart. Ties TM-25 to the trust story.
+- [ ] **Kafka/Pulsar OCSF export** (C3, off by default): ship verified records to a topic; 10-line demo with a
+      consumer printing `class_uid: 6003`.
+- [ ] **Red-team mutation job in CI (nightly)**: mutate the injection suites and fail if detection drops below a
+      floor. Publishes a trend line; cheap and very credible.
+- [ ] **“Explain this block to a human”**: one deterministic template per signal family, with a remediation hint
+      (partly exists in `internal/decide/explain.go`). Make it copy-pastable and screenshot-friendly.
+
+## ML / data housekeeping
+
+- [ ] Document the exact artefact set used by the shipped build (model hash, table hash, dataset hashes) in
+      `models/README` and `EVAL_REPORT.md`. The audit record already has an `artefacts` map; make it complete.
+- [ ] Keep `bench/results/all-2026-11-30` and the ablation outputs pinned; do not overwrite them when re-running.
+- [ ] Add a `make bench-public` convenience target (currently the public suite is run through `zt-bench` flags) so the
+      gap is one command.
+
+---
+
+## Suggested first day for the next person
+
+1. `git pull`, read `HANDOFF.md`, `make check`, run the demo.
+2. Fix CI (P1) — it is the fastest way to see the whole repo.
+3. Regenerate `EVAL_REPORT.md` + export the proposal PDF (P0) — deadline-critical.
+4. Pick the P1 control that matches your strength: ML → public gap; Go/security → signed pins + per-agent upstream;
+   frontend → SOC replay + attack theatre.
+5. Only then start the ★ items.

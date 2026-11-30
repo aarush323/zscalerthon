@@ -164,3 +164,43 @@ func Kinds(hits []Hit) []string {
 	slices.Sort(out)
 	return out
 }
+
+// Mask replaces every hit span in text with a bracketed kind label, so a preview keeps its shape without the
+// sensitive value. Overlapping hits are merged. Used for redacted audit previews and redacted operator logs
+// (AUDIT D1, PROXY D17); the matched value itself is never copied out.
+func Mask(text string, hits []Hit) string {
+	type span struct{ start, end int }
+	spans := make([]span, 0, len(hits))
+	for _, h := range hits {
+		if h.Span.Start >= 0 && h.Span.End > h.Span.Start && h.Span.End <= len(text) {
+			spans = append(spans, span{h.Span.Start, h.Span.End})
+		}
+	}
+	if len(spans) == 0 {
+		return text
+	}
+	slices.SortFunc(spans, func(a, b span) int {
+		switch {
+		case a.start < b.start:
+			return -1
+		case a.start > b.start:
+			return 1
+		}
+		return 0
+	})
+	var b strings.Builder
+	last := 0
+	for _, s := range spans {
+		if s.start < last { // overlapping hit: keep the wider span
+			if s.end > last {
+				last = s.end
+			}
+			continue
+		}
+		b.WriteString(text[last:s.start])
+		b.WriteString("[redacted]")
+		last = s.end
+	}
+	b.WriteString(text[last:])
+	return b.String()
+}

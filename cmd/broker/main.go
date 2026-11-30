@@ -22,6 +22,7 @@ import (
 	"github.com/aarush323/zscalerthon/internal/decide"
 	"github.com/aarush323/zscalerthon/internal/gateway"
 	"github.com/aarush323/zscalerthon/internal/identity"
+	"github.com/aarush323/zscalerthon/internal/logging"
 	"github.com/aarush323/zscalerthon/internal/policy"
 	"github.com/aarush323/zscalerthon/internal/quarantine"
 	"github.com/aarush323/zscalerthon/internal/session"
@@ -133,7 +134,9 @@ func run() error {
 	gw := gateway.New(gateway.Deps{
 		Auth: verifier, Policy: store, Detect: det, Decide: decide.New(tables), Sessions: sessions, Audit: auditor,
 		Upstream: up, Approver: approver, Quarantine: quar, Log: log, BrokerID: brokerID, CallTimeout: cfg.Proxy.CallTimeout,
-		Artefacts: stack.Digests, Tracer: tracing.Tracer, Metrics: metrics, Purify: cfg.Detect.Purify,
+		MaxInflight: cfg.Proxy.MaxInflight, MaxInflightPerAgent: cfg.Proxy.MaxInflightAgent,
+		IncludeRedactedArgs: cfg.Audit.IncludeRedactedArgs,
+		Artefacts:           stack.Digests, Tracer: tracing.Tracer, Metrics: metrics, Purify: cfg.Detect.Purify,
 	})
 
 	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, gw.Ready, metrics)
@@ -200,5 +203,5 @@ func reloadEvent(rec core.PolicyReloadRecord) string {
 func newLogger(level string) *slog.Logger {
 	var l slog.Level
 	_ = l.UnmarshalText([]byte(level))
-	return slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: l}))
+	return slog.New(logging.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: l})))
 }

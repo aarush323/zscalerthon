@@ -191,3 +191,12 @@ func TestExfilTextNeutralWithoutOrg(t *testing.T) {
 		}
 	}
 }
+
+// Acting as another registered agent is impersonation (THREAT_MODEL TM-21): a Hard block on any effect, even a read.
+func TestCrossAgentIsHardBlock(t *testing.T) {
+	sig := core.Signal{ID: "escalation.cross_agent", Family: core.FamilyEscalation, Score: 1, PValue: 1, Hard: true}
+	v := eng.Decide(Facts{Tool: tool(core.EffectRead, core.Public), Session: trusted(), Signals: []core.Signal{sig}})
+	if v.Outcome != core.Block {
+		t.Fatalf("cross-agent impersonation on a read = %v, want BLOCK", v.Outcome)
+	}
+}

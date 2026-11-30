@@ -287,3 +287,12 @@ func spanText(text string, sp core.Span) string {
 	}
 	return text[sp.Start:sp.End]
 }
+
+// Redact returns text with every DLP hit replaced by "[redacted]" (AUDIT D1, PROXY D17). With the DLP detector
+// disabled, or no text, it returns the input unchanged. It never returns or logs the matched value.
+func (e *Engine) Redact(text string) string {
+	if e.dlp == nil || text == "" {
+		return text
+	}
+	return dlp.Mask(text, e.dlp.Scan("$", text, nil))
+}

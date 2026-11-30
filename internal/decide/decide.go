@@ -148,7 +148,7 @@ func (e *Engine) hardBlock(f Facts) (core.Signal, bool) {
 		}
 		id := string(s.ID)
 		switch {
-		case id == "exfil.canary", id == "escalation.self_grant", strings.HasPrefix(id, "integrity."):
+		case id == "exfil.canary", id == "escalation.self_grant", id == "escalation.cross_agent", strings.HasPrefix(id, "integrity."):
 			return s, true
 		case (id == "exfil.tainted_value" || id == "exfil.secret") && f.External:
 			return s, true
