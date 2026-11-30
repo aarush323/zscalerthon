@@ -2,13 +2,13 @@ package detect
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"encoding/json/jsontext"
 	"github.com/aarush323/zscalerthon/internal/core"
 )
 
