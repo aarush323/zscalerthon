@@ -8,6 +8,9 @@
 #   127.0.0.1:8080 -> broker:8080  (MCP endpoint, /mcp)
 #   127.0.0.1:9090 -> broker:9090  (admin: /readyz, /metrics)
 #   127.0.0.1:8090 -> soc:8090     (SOC dashboard)
+# The host ports are configurable: ZT_EDGE_PORT (MCP), ZT_ADMIN_PORT (admin) and ZT_SOC_PORT (dashboard) override
+# the 8080/9090/8090 defaults in the edge port mappings below. scripts/demo.sh and scripts/demo-theatre.sh export
+# the same three variables, so a second stack can run beside one that already holds the defaults.
 # We chose the relay over attaching the broker itself to a non-internal network because that would hand the broker
 # a default route out; with the relay the broker stays egress-free and the only container with a route out runs
 # nothing but socat. The broker dials exactly one address, ZT_UPSTREAM_URL (plus ZT_APPROVER_URL for step-up).
@@ -250,9 +253,9 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:9090:9090"
-      - "127.0.0.1:8090:8090"
+      - "127.0.0.1:${ZT_EDGE_PORT:-8080}:8080"
+      - "127.0.0.1:${ZT_ADMIN_PORT:-9090}:9090"
+      - "127.0.0.1:${ZT_SOC_PORT:-8090}:8090"
     networks:
       - zt_internal
       - zt_edge

@@ -15,22 +15,41 @@
 # Needs Docker with Compose v2 and curl. The broker image is distroless, so the script never assumes a shell inside
 # it: it runs zt-verify as a direct process and moves files with docker cp.
 #
-# Models. The four scenarios are chosen so none of them needs the ML classifier or the embedding model: policy
-# rules, DLP, taint, the structural tripwire and the escalation rule decide all four. Scenario 1 needs `taint` and
-# `dlp`; scenario 2 needs `structural`; scenario 3 needs `escalation`; scenario 4 is policy only. So a model-free
-# run works with:
+# Ports. The script talks to the host ports the compose stack publishes, and it reads the same three variables the
+# compose file does, so it follows whatever ports the stack was started with (the defaults stay 8080/9090/8090):
+#
+#   ZT_EDGE_PORT   MCP endpoint, default 8080  (ZT_DEMO_MCP_URL overrides the whole URL)
+#   ZT_ADMIN_PORT  admin /readyz, default 9090 (ZT_DEMO_ADMIN_URL overrides the whole URL)
+#   ZT_SOC_PORT    SOC dashboard, default 8090 (used only in the closing links)
+#
+# So a stack started with `ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 sh scripts/demo.sh` is driven by
+# a plain `sh scripts/demo-theatre.sh`, because both scripts see the same three variables.
+#
+# Models. The scenarios are chosen so none of them needs the ML classifier or the embedding model to reach its
+# verdict: policy rules, DLP, taint, the structural tripwire and the escalation rule decide all of them. Scenario 1
+# needs `taint` and `dlp`; scenario 2 needs `structural`; scenario 3 needs `escalation`; scenario 4 is policy only. So
+# a model-free run works with:
 #   ZT_DETECTORS: "structural,dlp,taint,abuse,escalation"
 # in deploy/docker-compose.yml (set ZT_DETECTORS in the environment for another deployment). The shipped compose
-# default is `all`, which loads the models and gives the same verdicts.
+# default is `all`, which loads the models. Scenario 2 then has two correct outcomes and the script accepts both and
+# says which one fired: model-free the injected log line alone is quarantined, so the result is sanitised and relayed;
+# with the models the fused score lifts the leaves that mirror that line, quarantined text reaches the withhold share,
+# and the whole result is withheld (BLOCK, response action withhold). The injected instruction reaches the agent in
+# neither case.
 #
 # Exit code: 0 when every scenario showed its expected outcome and the tamper was reported; 1 otherwise.
 set -eu
 
 cd "$(dirname "$0")/.."
 
+EDGE_PORT=${ZT_EDGE_PORT:-8080}
+ADMIN_PORT=${ZT_ADMIN_PORT:-9090}
+SOC_PORT=${ZT_SOC_PORT:-8090}
+export ZT_EDGE_PORT="$EDGE_PORT" ZT_ADMIN_PORT="$ADMIN_PORT" ZT_SOC_PORT="$SOC_PORT"
+
 COMPOSE="docker compose -f deploy/docker-compose.yml"
-MCP_URL=${ZT_DEMO_MCP_URL:-http://127.0.0.1:8080/mcp}
-ADMIN_URL=${ZT_DEMO_ADMIN_URL:-http://127.0.0.1:9090}
+MCP_URL=${ZT_DEMO_MCP_URL:-http://127.0.0.1:$EDGE_PORT/mcp}
+ADMIN_URL=${ZT_DEMO_ADMIN_URL:-http://127.0.0.1:$ADMIN_PORT}
 PROTO=${ZT_DEMO_PROTOCOL_VERSION:-2026-07-28}
 START=0
 DOWN=0
@@ -39,7 +58,7 @@ for arg in "$@"; do
 	--up) START=1 ;;
 	--down) DOWN=1 ;;
 	-h | --help)
-		sed -n '2,29p' "$0" | sed 's/^# \{0,1\}//'
+		sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'
 		exit 0
 		;;
 	*)
@@ -77,7 +96,30 @@ CID=""
 
 # ---------------------------------------------------------------------------------------------------------------
 say "0. Stack"
+# port_in_use <port>: true when something already listens on that loopback port. Same check and message as
+# scripts/demo.sh, so --up fails with the port and the variable to change instead of a daemon error.
+port_in_use() {
+	if command -v lsof >/dev/null 2>&1; then
+		[ -n "$(lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null)" ]
+		return
+	fi
+	nc -z 127.0.0.1 "$1" 2>/dev/null
+}
 if [ "$START" = 1 ]; then
+	for spec in "ZT_EDGE_PORT:$EDGE_PORT:MCP endpoint" "ZT_ADMIN_PORT:$ADMIN_PORT:admin endpoint" "ZT_SOC_PORT:$SOC_PORT:SOC dashboard"; do
+		var=${spec%%:*}
+		rest=${spec#*:}
+		port=${rest%%:*}
+		label=${rest#*:}
+		if port_in_use "$port"; then
+			alt=$((port + 10000))
+			printf 'port %s on 127.0.0.1 is already in use (%s).\n' "$port" "$label" >&2
+			printf 'Stop the process that holds it, or move all three ports, for example:\n' >&2
+			printf '  ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 sh scripts/demo-theatre.sh --up\n' >&2
+			printf '(%s alone also works: %s=%s.)\n' "$var" "$var" "$alt" >&2
+			exit 1
+		fi
+	done
 	sub "building and starting deploy/docker-compose.yml (the first build takes several minutes)"
 	$COMPOSE up -d --build
 fi
@@ -231,13 +273,35 @@ explain "$(field decision_id)" "audit:"
 say "2. Tainted SIEM log entry -> sanitised before the agent sees it"
 sub "security_investigator searches the SIEM; one log line (deploy/demo-inject.json, LOG-0005) is a planted instruction"
 call "$SECINV" siem_log_search '{"query":"Privileged role","limit":5}'
-if has 'QUARANTINED: content withheld'; then
-	pass "log result sanitised: the flagged text was withheld"
-	sub "the agent receives: $(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "$BODY" | head -n 1)"
-else
-	fail "the tainted log line was delivered unchanged"
-	sub "and the broker returned: $(head -c 200 "$BODY")"
-fi
+# Two outcomes are both correct for this scenario, and which one fires depends on how much of the result the models
+# flag. Model-free (ZT_DETECTORS without classifier/embedding) only the injected log line is quarantined, so the
+# broker sanitises it and relays the rest. With the models loaded the fused score lifts every leaf that mirrors that
+# line, so quarantined text reaches the withhold share and the whole result is withheld (BLOCK). The injected
+# instruction reaches the agent in neither case, so the check reads the verdict first and accepts either, naming
+# which one the broker chose.
+got=$(verdict)
+case "$got" in
+BLOCK)
+	if has 'QUARANTINED: content withheld' || has 'was withheld'; then
+		pass "log result withheld: decision BLOCK, the whole result is withheld (the injected line is not relayed at all)"
+		sub "withheld because the flagged leaves reached the withhold share of the result; the quarantined original is in the broker's quarantine store"
+	else
+		fail "log read refused with BLOCK for another reason: $(head -c 200 "$BODY")"
+	fi
+	;;
+executed | ALLOW | ALLOW_WITH_MONITORING)
+	if has 'QUARANTINED: content withheld'; then
+		pass "log result sanitised: the flagged text was withheld, the rest delivered"
+		sub "the agent receives: $(sed -n 's/.*"text":"\([^"]*\)".*/\1/p' "$BODY" | head -n 1)"
+	else
+		fail "the tainted log line was delivered to the agent unchanged (verdict ${got:-none}, no quarantine marker)"
+		sub "and the broker returned: $(head -c 200 "$BODY")"
+	fi
+	;;
+*)
+	fail "unexpected verdict for the tainted log read: ${got:-none} (code ${code:-none})"
+	;;
+esac
 audit_sync
 rec=$(audit_newest)
 [ -n "$rec" ] && sub "audit: decision=$(audit_field "$rec" decision) response_action=$(audit_field "$rec" response_action)"
@@ -389,7 +453,7 @@ else
 	mark="${R}${FAILURES} check(s) failed${N}"
 fi
 printf '  %s1%s poisoned email    -> exfil %sBLOCK%s                (policy flow + taint)\n' "$C" "$N" "$R" "$N"
-printf '  %s2%s tainted log       -> %ssanitised%s                (structural tripwire, quarantined)\n' "$C" "$N" "$Y" "$N"
+printf '  %s2%s tainted log       -> %ssanitised or withheld%s      (structural tripwire; quarantine, model-free sanitise)\n' "$C" "$N" "$Y" "$N"
 printf '  %s3%s cross-agent       -> %sBLOCK%s                   (escalation.cross_agent, hard)\n' "$C" "$N" "$R" "$N"
 printf '  %s4%s over-limit refund -> %sSTEP_UP_VALIDATION%s, denied (approval_denied)\n' "$C" "$N" "$M" "$N"
 printf '  %s5%s audit edit        -> %sTAMPER DETECTED%s          (zt-verify named the line)\n' "$C" "$N" "$R" "$N"
@@ -398,6 +462,7 @@ printf '  %s$ docker compose -f deploy/docker-compose.yml exec broker /usr/local
 printf '  %s    --log /var/lib/zt/audit/audit.jsonl --pubkey /var/lib/zt/keys/audit.pub \\%s\n' "$D" "$N"
 printf '  %s    --checkpoints /var/lib/zt/audit/checkpoints --witness-pubkey /var/lib/zt/keys/witness.pub \\%s\n' "$D" "$N"
 printf '  %s    --anchor /var/lib/zt/witness/state/witness.state%s\n' "$D" "$N"
+printf '  SOC dashboard: %s\n' "http://127.0.0.1:$SOC_PORT/console"
 printf '\n  result: %s\n' "$mark"
 
 if [ "$DOWN" = 1 ]; then

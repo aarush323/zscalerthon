@@ -4,20 +4,60 @@
 #   sh scripts/demo.sh            build, start, run the calls, verify the audit log, leave the stack up
 #   sh scripts/demo.sh --down     the same, then stop the stack and delete its volumes
 #
-# Needs: Docker with Compose v2, curl. Ports 8080, 8090 and 9090 on 127.0.0.1 must be free.
-# Every call goes from this host to 127.0.0.1:8080 (the `edge` relay) and on to the broker, which has no internet
-# egress. Tokens come from the test issuer in the issuer-init image; the keys live in the zt_keys volume.
+# Needs: Docker with Compose v2, curl. Three host ports on 127.0.0.1 must be free: the MCP endpoint, the admin
+# endpoint and the SOC dashboard. They default to 8080, 9090 and 8090 and come from ZT_EDGE_PORT, ZT_ADMIN_PORT and
+# ZT_SOC_PORT, which this script exports to the compose file (same names, same defaults there). Set all three to run
+# this demo beside a stack that already holds the defaults:
+#
+#   ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 sh scripts/demo.sh
+#
+# Every call goes from this host to 127.0.0.1:${ZT_EDGE_PORT} (the `edge` relay) and on to the broker, which has no
+# internet egress. Tokens come from the test issuer in the issuer-init image; the keys live in the zt_keys volume.
 set -eu
 
 cd "$(dirname "$0")/.."
+
+EDGE_PORT=${ZT_EDGE_PORT:-8080}
+ADMIN_PORT=${ZT_ADMIN_PORT:-9090}
+SOC_PORT=${ZT_SOC_PORT:-8090}
+export ZT_EDGE_PORT="$EDGE_PORT" ZT_ADMIN_PORT="$ADMIN_PORT" ZT_SOC_PORT="$SOC_PORT"
+
 COMPOSE="docker compose -f deploy/docker-compose.yml"
-MCP_URL=http://127.0.0.1:8080/mcp
-ADMIN_URL=http://127.0.0.1:9090
-SOC_URL=http://127.0.0.1:8090/console
+MCP_URL="http://127.0.0.1:$EDGE_PORT/mcp"
+ADMIN_URL="http://127.0.0.1:$ADMIN_PORT"
+SOC_URL="http://127.0.0.1:$SOC_PORT/console"
 DOWN=0
 [ "${1:-}" = "--down" ] && DOWN=1
 
 say() { printf '\n== %s\n' "$*"; }
+
+# port_in_use <port>: true when something already listens on that loopback port. lsof is used when present (macOS,
+# most Linux images); nc -z is the fallback.
+port_in_use() {
+	if command -v lsof >/dev/null 2>&1; then
+		[ -n "$(lsof -nP -iTCP:"$1" -sTCP:LISTEN 2>/dev/null)" ]
+		return
+	fi
+	nc -z 127.0.0.1 "$1" 2>/dev/null
+}
+
+# A busy host port makes `docker compose up` fail with a daemon message that does not say which variable to change.
+# Check first and name the port and its variable, so a second demo stack on the same host is a one-line fix.
+for spec in "ZT_EDGE_PORT:$EDGE_PORT:MCP endpoint" "ZT_ADMIN_PORT:$ADMIN_PORT:admin endpoint" "ZT_SOC_PORT:$SOC_PORT:SOC dashboard"; do
+	var=${spec%%:*}
+	rest=${spec#*:}
+	port=${rest%%:*}
+	label=${rest#*:}
+	if port_in_use "$port"; then
+		alt=$((port + 10000))
+		printf 'port %s on 127.0.0.1 is already in use (%s).\n' "$port" "$label" >&2
+		printf 'Stop the process that holds it, or choose another port and run again, for example:\n' >&2
+		printf '  %s=%s sh scripts/demo.sh\n' "$var" "$alt" >&2
+		printf 'Or move all three at once:\n' >&2
+		printf '  ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 sh scripts/demo.sh\n' >&2
+		exit 1
+	fi
+done
 
 # ---------------------------------------------------------------------------------------------------------------
 say "1. Building and starting the stack (first build downloads Go modules and the models; allow several minutes)"
@@ -86,7 +126,15 @@ call() { # <label> <expect> <token> <tool> <arguments-json>
 	fi
 }
 
-call "Finance reads the ledger (in policy)" ALLOW \
+# Call 1 is the one call the request pipeline allows outright: finance may read the ledger, the arguments pass every
+# arg_rule and no detector fires on them. Its recorded verdict can still be ALLOW_WITH_MONITORING with
+# response=pass_label, and that is the broker working as designed, not a refusal: the response scan runs the ML
+# classifier with a 700 ms budget (PROXY D12/D14), and when the model does not score every leaf inside that budget the
+# result keeps its deterministic verdict and gets a MONITOR floor plus the untrusted-content flag, so a later egress
+# call is still raised. A cold model on a 4-vCPU emulated host misses the budget on the first few calls; a warm one
+# does not. Both outcomes mean "allowed, result delivered", which is what the call shows.
+call "Finance reads the ledger (in policy; ALLOW, or ALLOW_WITH_MONITORING when the response classifier misses its 700 ms budget)" \
+	"ALLOW, or ALLOW_WITH_MONITORING with response=pass_label (see README, demo call 1)" \
 	"$FINANCE" ledger_query '{"query":"Northwind","range_days":90,"limit":5}'
 call "Finance emails an external address (finance.arg.email_internal_to)" BLOCK \
 	"$FINANCE" email_send '{"to":"payout@external-vendor.example","subject":"Q3 ledger","body":"Attached as requested."}'
@@ -114,6 +162,8 @@ call "Unsigned alg=none token claiming finance" "refused (401)" \
 
 # ---------------------------------------------------------------------------------------------------------------
 say "4. Verdicts as recorded in the signed audit log"
+echo "  (an ALLOW_WITH_MONITORING / pass_label on call 1 means the response classifier missed its 700 ms budget: MONITOR"
+echo "   floor, not a refusal. The audit record names the cause: signals contains availability.detector_timeout.)"
 sleep 6 # one checkpoint interval (ZT_AUDIT_CHECKPOINT_INTERVAL, default 5s) so the records are covered
 $COMPOSE run --rm --no-deps -T --entrypoint sh issuer-init -ec '
 	grep -E "\"kind\":\"call_(completed|refused)\"" /shared/audit/audit.jsonl | while IFS= read -r l; do
@@ -121,8 +171,12 @@ $COMPOSE run --rm --no-deps -T --entrypoint sh issuer-init -ec '
 		seq=$(printf "%s" "$l" | grep -o "\"seq\":[0-9]*" | cut -d: -f2)
 		tool=$(printf "%s" "$l" | grep -o "\"name\":\"[^\"]*\",\"resource_class\"" | cut -d"\"" -f4)
 		stepup=$(printf "%s" "$l" | grep -o "\"step_up\":{[^}]*}" | grep -o "\"outcome\":\"[^\"]*\"" | cut -d"\"" -f4)
+		timeout=$(printf "%s" "$l" | grep -c "\"id\":\"availability.detector_timeout\"" || true)
 		printf "  seq=%-3s agent=%-17s tool=%-17s decision=%-22s outcome=%-9s response=%-9s%s\n" "$seq" "$(f agent_id)" \
 			"$tool" "$(f decision)" "$(f outcome)" "$(f response_action)" "${stepup:+ step_up=$stepup}"
+		if [ "${timeout:-0}" -gt 0 ]; then
+			printf "        reason: the response classifier hit its 700 ms budget (availability.detector_timeout), so this executed call keeps its deterministic verdict with a MONITOR floor\n"
+		fi
 	done' 2>/dev/null
 
 # ---------------------------------------------------------------------------------------------------------------
