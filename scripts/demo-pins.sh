@@ -242,7 +242,28 @@ esac
 [ -n "$(field code)" ] && sub "verdict: $(field decision), code $(field code)"
 
 # ---------------------------------------------------------------------------------------------------------------
-say "5. The operator approves the new definition with a signed bundle"
+say "5. An unsigned or wrong-hash approval does NOT unblock"
+# First prove the block is approval-shaped, not a config accident: swap in the *previous* signed bundle byte for byte,
+# which does not name the new hash. The tool must stay blocked.
+docker cp "$CID:/var/lib/zt/policy/acme.yaml" "$WORK/stale.bundle.json" >/dev/null
+if [ -s "$WORK/stale.bundle.json" ]; then
+	docker run --rm -v "$POLICY_VOLUME:/policy" -v "$WORK:/in" --entrypoint /bin/sh "$SIM_IMAGE" \
+		-c 'cp /in/stale.bundle.json /policy/acme.yaml.new && mv /policy/acme.yaml.new /policy/acme.yaml'
+	sleep 2
+	call ledger_query "$CALL_ARGS"
+	sigs=$(list_fields signals)
+	case "$sigs" in
+	*integrity.tool_changed* | *integrity.pin_mismatch*)
+		pass "a bundle that does not name the new hash leaves the tool blocked"
+		;;
+	*)
+		fail "an unchanged bundle unblocked the changed definition: signals '${sigs:-none}'"
+		;;
+	esac
+fi
+
+# ---------------------------------------------------------------------------------------------------------------
+say "6. The operator approves the new definition with a signed bundle"
 # The policy-signing key lives in the stack's key volume (issuer-init made it); the policy volume holds the signed
 # bundle the broker is running. Approve the hash the upstream serves now, and sign the result with the same key.
 docker cp "$CID:/var/lib/zt/policy/acme.yaml" "$WORK/current.bundle.json" >/dev/null
@@ -286,7 +307,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------------------------
-say "6. The same call is allowed again, with no restart"
+say "7. The same call is allowed again, with no restart"
 reloaded=0
 i=0
 while [ "$i" -lt 20 ]; do
@@ -328,8 +349,9 @@ printf '  %s1%s pinned tool works      -> data\n' "$C" "$N"
 printf '  %s2%s description changes    -> rug pull, on a running server\n' "$C" "$N"
 printf '  %s3%s tools/list             -> tool removed\n' "$C" "$N"
 printf '  %s4%s call by name           -> %sBLOCK%s (integrity.*)\n' "$C" "$N" "$R" "$N"
-printf '  %s5%s signed bundle approve  -> new hash in pins:\n' "$C" "$N"
-printf '  %s6%s signed bundle reload   -> %sALLOW%s, no restart\n' "$C" "$N" "$G" "$N"
+printf '  %s5%s other signed bundle    -> still BLOCK (fail closed)\n' "$C" "$N"
+printf '  %s6%s signed bundle approve  -> new hash in pins:\n' "$C" "$N"
+printf '  %s7%s signed bundle reload   -> %sALLOW%s, no restart\n' "$C" "$N" "$G" "$N"
 printf '\n  The whole sequence is in the signed audit log. Verify it yourself:\n'
 printf '  %s$ docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify check \\%s\n' "$D" "$N"
 printf '  %s    --log /var/lib/zt/audit/audit.jsonl --pubkey /var/lib/zt/keys/audit.pub \\%s\n' "$D" "$N"

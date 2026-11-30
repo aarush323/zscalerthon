@@ -104,7 +104,7 @@ func cmdApprove(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "%s %s (server %q) %s\n", verb, r.tool, r.server, r.hash)
 	}
-	fmt.Fprintf(stdout, "bundle_version -> %d (raise it again only if you edit the bundle by hand)\n", bundle.BundleVersion+1)
+	fmt.Fprintf(stdout, "bundle_version %d -> %d (the broker needs a strictly higher version than it is running)\n", bundle.BundleVersion, bundle.BundleVersion+1)
 
 	// Encode the edited document, then validate what will be published. A signed bundle that does not lint is never
 	// written, so the broker can only ever load a bundle this command has already proven.
