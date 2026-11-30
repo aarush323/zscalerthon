@@ -1,7 +1,7 @@
 #!/bin/sh
 # Download and verify every artefact in deploy/models.lock into a target directory.
 # Usage: deploy/fetch-models.sh <target-dir>
-# Fails on any checksum mismatch. Idempotent: files that already match their checksum are kept.
+# Files found in deploy/cache/ by name are used instead of downloading. Fails on any checksum mismatch. Idempotent: files that already match their checksum are kept.
 set -eu
 
 target=${1:?usage: fetch-models.sh <target-dir>}
@@ -27,8 +27,21 @@ grep -v '^#' "$lock" | while read -r dest sum src; do
 		member=${rest#*:}
 		unzip -p "$archive" "$member" >"$out.tmp"
 		;;
+	untar:*)
+		rest=${src#untar:}
+		archive=$target/${rest%%:*}
+		member=${rest#*:}
+		tar -xzOf "$archive" "$member" >"$out.tmp"
+		;;
 	*)
-		curl -fsSL --retry 3 -o "$out.tmp" "$src"
+		# A copy in deploy/cache/ (gitignored) is used before the network, e.g. for offline builds; it is verified
+		# like a download.
+		cached=$(dirname "$0")/cache/$(basename "$dest")
+		if [ -f "$cached" ]; then
+			cp "$cached" "$out.tmp"
+		else
+			curl -fsSL --retry 3 -o "$out.tmp" "$src"
+		fi
 		;;
 	esac
 	if ! verify "$out.tmp" "$sum"; then

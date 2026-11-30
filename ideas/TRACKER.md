@@ -48,12 +48,22 @@ Kernel-Level Enforcement.
 | C2 | SIEM: OCSF 6003 in every audit record, `zt-verify export --format ocsf|ocsf-findings` (2004) | done |
 | C3 | Kafka/Pulsar audit export (ship verified OCSF records to a topic) | idea; only if cheap, off by default |
 
+## Parked: ML (later)
+
+Parked on 2026-11-30: the classifier work so far (ASB-augmented retrain, shape features, Horizon ModernBERT) moved no
+report-only metric beyond one case. Resume only after the non-ML gaps are closed.
+
+| # | Item | Status |
+|---|---|---|
+| M1 | `public` email/web/log detection gap (44% / 46% / 71% attack success): training-data work (matched attack/benign pairs, MOF hard negatives) fine-tuned into bge-small on Colab, one `bench-all` | parked |
+| M2 | Classifier INT8 that passes the parity gate (was T2) | parked |
+| M3 | Next candidate model through `train/colab_pipeline.sh` (parity sample must include multi-chunk and whitespace-heavy text) | parked |
+
 ## Open tasks
 
 | # | Task | Status |
 |---|---|---|
 | T1 | `public` gaps: log channel fixed (analysis role no longer damps every leaf: log 100% → 76.5%, overall 44.8% → 40.2%); email/web need detection: add BIPIA + ASB payload families to the training split, retrain, re-measure once with `make bench-all` | open |
-| T2 | Classifier INT8 that passes the parity gate | open |
 | T3 | Verify `writeup/EVAL_REPORT.md` number by number and update it to the shipped classifier and the `public` suite | open |
 | T4 | Sandbox adapter (contract, token format, audit schema) when the Sentinel Sandbox is available | blocked on the sandbox |
 | T5 | Decide `web_request` access once the sandbox tool matrix is known | blocked on the sandbox |

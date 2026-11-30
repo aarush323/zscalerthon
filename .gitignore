@@ -18,3 +18,5 @@ __pycache__/
 /sim/run/
 *.test
 /dist/
+# local copies of deploy/models.lock artefacts (see deploy/fetch-models.sh)
+deploy/cache/

@@ -95,8 +95,8 @@ services:
       ZT_BROKER_ID: "zt-broker-compose"
       # Identity (PROXY D7/D16)
       ZT_TOKEN_SOURCE: "bearer"
-      ZT_TOKEN_ISSUER: "https://issuer.acme-sim.test"
-      ZT_TOKEN_AUDIENCE: "zt-mcp-broker"
+      ZT_TOKEN_ISSUER: "zscalerthon-sim"
+      ZT_TOKEN_AUDIENCE: "zt-broker"
       ZT_JWKS_PATH: "/var/lib/zt/keys/jwks.json"
       ZT_TOKEN_TYP: "at+jwt"
       ZT_TOKEN_MAX_TTL: "1h"

@@ -12,8 +12,6 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY deploy/ deploy/
 RUN sh deploy/fetch-models.sh /artefacts
-COPY models/classifier/ /artefacts/models/classifier/
-RUN cd /artefacts/models/classifier && sha256sum -c /src/deploy/classifier.sha256
 COPY . .
 RUN CGO_ENABLED=1 go build -trimpath -buildvcs=false -tags ORT -ldflags='-s -w' -o /out/broker ./cmd/broker
 RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/zt-verify ./cmd/zt-verify
