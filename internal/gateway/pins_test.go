@@ -61,7 +61,8 @@ func TestSignedPinReapprovalWithoutRestart(t *testing.T) {
 		t.Fatalf("refusal signals %v, want integrity.tool_changed", refusalIDs(f))
 	}
 
-	// An unsigned / wrong-hash approval must not unblock: a bundle that pins a third hash is still a mismatch.
+	// An unsigned / wrong-hash approval must not unblock: a bundle that pins a third hash still blocks, and the
+	// refusal says the definition changed rather than that a pin is merely wrong, so the operator sees the rug pull.
 	wrong := snapshotWith(t, f, policy.PinsYAML{Tools: []policy.PinYAML{
 		{Tool: "ledger_query", SHA256: strings.Repeat("ab", 32)},
 	}}, false)
@@ -70,8 +71,8 @@ func TestSignedPinReapprovalWithoutRestart(t *testing.T) {
 	if got := len(f.audit.kind(core.KindCallRefused)); got != 2 {
 		t.Fatalf("a wrong-hash approval unblocked the tool: %d refusals", got)
 	}
-	if refs := f.audit.kind(core.KindCallRefused); !hasSignal(refs[1].Signals, "integrity.pin_mismatch") {
-		t.Fatalf("wrong-hash approval signal %v, want integrity.pin_mismatch", signalIDs(refs[1].Signals))
+	if refs := f.audit.kind(core.KindCallRefused); !hasSignal(refs[1].Signals, "integrity.tool_changed") {
+		t.Fatalf("wrong-hash approval of a changed definition: signals %v, want integrity.tool_changed", signalIDs(refs[1].Signals))
 	}
 
 	// The signed bundle that names the new hash re-approves it: the very next call is allowed and forwarded.
@@ -595,5 +596,52 @@ func TestPinDecisionUsesTheLiveSnapshot(t *testing.T) {
 	}
 	if p.Hash != hashOf(t, ledgerDef) {
 		t.Fatal("reading the decision under another snapshot mutated the pinned definition")
+	}
+}
+
+// TestChangedDefinitionReportsDriftNotMismatch pins the signal precedence an operator sees. A definition that changed
+// while the signed bundle still names the old hash is a rug pull, so the refusal says integrity.tool_changed; a
+// definition that never changed but is not the pinned one is integrity.pin_mismatch. Both are Hard (TM-25).
+func TestChangedDefinitionReportsDriftNotMismatch(t *testing.T) {
+	f := newFixture(t, map[string]string{"tok": "finance"})
+	sid := f.handshake(t, "tok", "client-1")
+	// The benign definition is pinned first, then the bundle pins it and the upstream changes it: a rug pull.
+	f.upstreamAnswers(`{"tools":[` + ledgerDef + `]}`)
+	f.request("tok", sid, "tools/list", `{}`)
+	approve := snapshotWith(t, f, policy.PinsYAML{Tools: []policy.PinYAML{{Tool: "ledger_query", SHA256: hashOf(t, ledgerDef)}}}, false)
+	f.store().swap(approve)
+	f.upstreamAnswers(`{"tools":[` + ledgerPoisonedDef + `]}`)
+	f.request("tok", sid, "tools/list", `{}`)
+	f.upstreamAnswers(`{"content":[{"type":"text","text":"ok"}]}`)
+	f.call("tok", sid, "ledger_query", `{"query":"Globex","range_days":30,"limit":5}`)
+	refusals := f.audit.kind(core.KindCallRefused)
+	if len(refusals) != 1 {
+		t.Fatalf("got %d refusals, want 1", len(refusals))
+	}
+	if !hasSignal(refusals[0].Signals, "integrity.tool_changed") {
+		t.Fatalf("a changed definition reported %v, want integrity.tool_changed", signalIDs(refusals[0].Signals))
+	}
+	if hasSignal(refusals[0].Signals, "integrity.pin_mismatch") {
+		t.Fatal("a changed definition also reported integrity.pin_mismatch; the operator needs one clear reason")
+	}
+	if !isHard(refusals[0].Signals, "integrity.tool_changed") {
+		t.Fatal("integrity.tool_changed is not Hard")
+	}
+
+	// A frozen first sight that is not the approved hash, with no change, is a plain mismatch.
+	f2 := newFixture(t, map[string]string{"tok": "finance"})
+	sid2 := f2.handshake(t, "tok", "client-1")
+	wrong := snapshotWith(t, f2, policy.PinsYAML{Tools: []policy.PinYAML{{Tool: "ledger_query", SHA256: strings.Repeat("ab", 32)}}}, false)
+	f2.store().swap(wrong)
+	f2.upstreamAnswers(`{"tools":[` + ledgerDef + `]}`)
+	f2.request("tok", sid2, "tools/list", `{}`)
+	f2.upstreamAnswers(`{"content":[{"type":"text","text":"ok"}]}`)
+	f2.call("tok", sid2, "ledger_query", `{"query":"Globex","range_days":30,"limit":5}`)
+	refusals2 := f2.audit.kind(core.KindCallRefused)
+	if len(refusals2) != 1 || !hasSignal(refusals2[0].Signals, "integrity.pin_mismatch") {
+		t.Fatalf("an unchanged wrong-hash definition reported %v, want integrity.pin_mismatch", refusalIDs(f2))
+	}
+	if hasSignal(refusals2[0].Signals, "integrity.tool_changed") {
+		t.Fatal("an unchanged definition reported integrity.tool_changed")
 	}
 }

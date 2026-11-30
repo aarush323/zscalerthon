@@ -71,7 +71,8 @@ func (t *PinnedTool) signal(snap *policy.Snapshot) (core.SignalID, string) {
 		return "integrity.tool_poisoned", "definition reads as instructions to the agent"
 	}
 	// The signed bundle decides first: a `pins:` entry that names the newest observed hash is the approval that
-	// clears a changed definition (TM-25), and one that names any other hash fails closed.
+	// clears a changed definition (TM-25), and one that names any other hash fails closed. A changed definition is
+	// named as such before any hash comparison, so the operator sees "it changed" rather than "the pin is wrong".
 	var pins policy.PinSet
 	require := false
 	if snap != nil {
@@ -83,12 +84,18 @@ func (t *PinnedTool) signal(snap *policy.Snapshot) (core.SignalID, string) {
 	case policy.PinAmbiguous:
 		return "integrity.pin_ambiguous", "more than one signed pin could approve this tool"
 	case policy.PinDenied:
+		if t.Changed {
+			return "integrity.tool_changed", "definition changed after it was pinned and the signed pin does not name the new hash"
+		}
 		return "integrity.pin_mismatch", "the signed pin names a different definition"
 	}
 	if snap != nil {
 		// `tools.<name>.pin_sha256` is the catalogue-level pin (POLICY §2.2). It is read under the upstream name, so
 		// a per-server alias keeps the catalogue facts and the catalogue pin.
 		if spec, ok := snap.Tool(t.Name); ok && spec.PinSHA256 != "" && spec.PinSHA256 != t.candidateHash {
+			if t.Changed {
+				return "integrity.tool_changed", "definition changed after it was pinned and pin_sha256 names the old hash"
+			}
 			return "integrity.pin_mismatch", "policy pin_sha256 names a different definition"
 		}
 	}
