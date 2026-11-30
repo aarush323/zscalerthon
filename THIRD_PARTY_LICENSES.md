@@ -34,3 +34,10 @@ Go dependencies and their licences are listed in `go.mod` / `go.sum`; all are pe
 Notable: `knights-analytics/hugot` (Apache-2.0), `golang-jwt/jwt` (MIT), `gowebpki/jcs` (Apache-2.0),
 `santhosh-tekuri/jsonschema` (Apache-2.0), `sony/gobreaker` (MIT), `gopkg.in/yaml.v3` (MIT/Apache-2.0),
 `modelcontextprotocol/go-sdk` (MIT/Apache-2.0; tests and simulator only).
+
+## Fonts
+
+- Mona Sans (GitHub) and JetBrains Mono (JetBrains), both SIL Open Font License 1.1. Embedded in the SOC console
+  (`soc/web/assets/`) and served by the landing page (`site/fonts/`).
+- Instrument Serif (Instrument), SIL Open Font License 1.1. Loaded by the landing page from Google Fonts only; never
+  part of the broker or console.

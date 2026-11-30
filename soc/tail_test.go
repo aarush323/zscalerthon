@@ -2,7 +2,6 @@ package soc
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -105,7 +104,7 @@ func TestTailerRotationAndPartialLine(t *testing.T) {
 }
 
 func TestDecodeRecordIgnoresUnknownFields(t *testing.T) {
-	line := fmt.Sprintf(`{"seq":9,"kind":"call_completed","token":"do-not-serve","raw_arguments":"nope"}`)
+	line := `{"seq":9,"kind":"call_completed","token":"do-not-serve","raw_arguments":"nope"}`
 	r, ok := decodeRecord([]byte(line))
 	if !ok || r.Seq != 9 || r.Kind != "call_completed" {
 		t.Fatalf("decode = %+v, %v", r, ok)

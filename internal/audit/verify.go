@@ -77,15 +77,14 @@ type VerifyOptions struct {
 }
 
 type parsedLine struct {
-	file       string
-	segIndex   int
-	lineNum    int
-	raw        []byte
-	canon      []byte
-	rec        Record
-	strictErr  error
-	hasParsed  bool
-	segLastSeq int64
+	file      string
+	segIndex  int
+	lineNum   int
+	raw       []byte
+	canon     []byte
+	rec       Record
+	strictErr error
+	hasParsed bool
 }
 
 // WitnessStateEntry is one append-only line in zt-witness's state file.
@@ -97,6 +96,8 @@ type WitnessStateEntry struct {
 // Verify runs the 4-pass tamper-evident verification algorithm (AUDIT D8).
 // Returns (nil, err) for usage or I/O errors (CLI exit code 2); returns (report, nil)
 // for OK (exit 0) or TAMPER_DETECTED (exit 1).
+//
+//nolint:gocyclo // the four AUDIT D8 passes read top to bottom against the spec; splitting them would scatter shared state
 func Verify(opts VerifyOptions) (*VerifyReport, error) {
 	if (opts.LogPath == "" && opts.LogDir == "") || (opts.LogPath != "" && opts.LogDir != "") {
 		return nil, errors.New("specify exactly one of --log or --log-dir")
@@ -844,11 +845,11 @@ func FormatReportHuman(r *VerifyReport) string {
 	return b.String()
 }
 
-func shortStr(s string, max int) string {
-	if len(s) <= max {
+func shortStr(s string, n int) string {
+	if len(s) <= n {
 		return s
 	}
-	return s[:max] + "..."
+	return s[:n] + "..."
 }
 
 // InspectResult holds the parsed record, canonical JCS bytes, and hash derivation for `zt-verify inspect`.

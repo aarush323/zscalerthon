@@ -15,7 +15,7 @@ func (g *Gateway) identify(ctx context.Context, rc *reqCtx, out Responder) bool 
 	p, err := g.d.Auth.Verify(ctx, rc.in.Token, g.d.Now())
 	if err != nil {
 		reason := strings.TrimPrefix(err.Error(), ErrIdentity.Error()+": ")
-		g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "identity_rejected", MCPMethod: rc.msg.Method,
+		_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "identity_rejected", MCPMethod: rc.msg.Method,
 			Verdict: &core.Verdict{Outcome: core.Block, Operator: core.OperatorExplanation{Summary: "identity rejected: " + reason}}})
 		e := jsonrpc.NewError(jsonrpc.CodeIdentityRejected, "identity rejected")
 		_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, e), 401, map[string]string{"WWW-Authenticate": `Bearer error="invalid_token"`})
@@ -72,7 +72,7 @@ func (g *Gateway) protocol(ctx context.Context, rc *reqCtx, out Responder) bool 
 			return g.stateless(ctx, rc, out, meta)
 		}
 		if si.principal.AgentID != rc.principal.AgentID {
-			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "session_principal_mismatch"})
+			_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "session_principal_mismatch"})
 			return g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidRequest, "session belongs to another agent", 403)
 		}
 		rc.era, rc.session = si.era, si
@@ -108,7 +108,7 @@ func (g *Gateway) stateless(ctx context.Context, rc *reqCtx, out Responder, meta
 }
 
 func (g *Gateway) protocolError(ctx context.Context, rc *reqCtx, out Responder, code int, msg string, status int) bool {
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "protocol_error", MCPMethod: rc.msg.Method,
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "protocol_error", MCPMethod: rc.msg.Method,
 		Verdict: &core.Verdict{Outcome: core.Block, Operator: core.OperatorExplanation{Summary: msg}}})
 	if !rc.in.HTTP {
 		status = 200

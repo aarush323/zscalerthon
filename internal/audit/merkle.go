@@ -28,7 +28,7 @@ func (m *MerkleTree) OpenMerkleSidecar(path string) error {
 	if path == "" {
 		return nil
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640)
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o640) // #nosec G302 -- AUDIT.md mode 0640: the SOC reader group reads audit artefacts
 	if err != nil {
 		return fmt.Errorf("open merkle sidecar: %w", err)
 	}

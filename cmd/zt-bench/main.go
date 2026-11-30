@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
-	"github.com/aarush323/zscalerthon/internal/analysis"
-	"github.com/aarush323/zscalerthon/internal/detect"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -15,7 +13,9 @@ import (
 	"time"
 
 	"github.com/aarush323/zscalerthon/bench/runner"
+	"github.com/aarush323/zscalerthon/internal/analysis"
 	"github.com/aarush323/zscalerthon/internal/audit"
+	"github.com/aarush323/zscalerthon/internal/detect"
 	"github.com/aarush323/zscalerthon/sim/approver"
 )
 

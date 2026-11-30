@@ -55,8 +55,8 @@ func makeTestKeys(t *testing.T) testKeys {
 				Kty: "RSA",
 				Kid: "rsa-1",
 				Alg: AlgRS256,
-				N:   base64.RawURLEncoding.EncodeToString(rsaPriv.PublicKey.N.Bytes()),
-				E:   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(rsaPriv.PublicKey.E)).Bytes()),
+				N:   base64.RawURLEncoding.EncodeToString(rsaPriv.N.Bytes()),
+				E:   base64.RawURLEncoding.EncodeToString(big.NewInt(int64(rsaPriv.E)).Bytes()),
 			},
 		},
 	}

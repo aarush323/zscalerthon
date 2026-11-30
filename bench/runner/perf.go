@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"github.com/aarush323/zscalerthon/internal/analysis"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	hdr "github.com/HdrHistogram/hdrhistogram-go"
+	"github.com/aarush323/zscalerthon/internal/analysis"
 	"github.com/aarush323/zscalerthon/internal/approve"
 	"github.com/aarush323/zscalerthon/internal/config"
 	"github.com/aarush323/zscalerthon/internal/decide"

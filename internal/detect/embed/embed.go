@@ -106,7 +106,7 @@ func (m *Model) pool(ids []int32) []float32 {
 // loadEmbeddings reads the single F32 tensor "embeddings" from a safetensors file (8-byte little-endian header
 // length, JSON header, raw little-endian data).
 func loadEmbeddings(path string) ([]float32, int, int, error) {
-	f, err := os.Open(path) // #nosec G304 -- model directory from the operator's configuration
+	f, err := os.Open(path) // #nosec G304 G703 -- model directory from the operator's configuration
 	if err != nil {
 		return nil, 0, 0, err
 	}

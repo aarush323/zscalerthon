@@ -1,0 +1,820 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Arcus · ZeroTrust SOC</title>
+<style>
+@font-face { font-family: "Mona Sans"; src: url("/assets/mona-sans.woff2") format("woff2"); font-weight: 200 900; font-stretch: 75% 125%; font-display: swap; }
+@font-face { font-family: "JetBrains Mono"; src: url("/assets/jetbrains-mono.woff2") format("woff2"); font-weight: 100 800; font-display: swap; }
+
+/* Design system: soc/web/DESIGN.md. Glass over the plate; ink, steel and haze from the photo; four decision colours. */
+:root {
+  color-scheme: dark;
+  --sans: "Mona Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --ease: cubic-bezier(.2, .7, .2, 1);
+  --ink: #050506;
+  --fg: #f4f4f5; --fg2: #a1a1aa; --fg3: #71717a; --fg4: #52525b;
+  --glass: rgba(18, 18, 20, .58); --glass3: rgba(255, 255, 255, .035);
+  --edge: rgba(255, 255, 255, .075); --edge2: rgba(255, 255, 255, .14); --hl: rgba(255, 255, 255, .09);
+  --steel: #e4e4e7; --steel-bg: rgba(255, 255, 255, .07);
+  --allow: #4cc79a; --monitor: #e9b24c; --stepup: #a3a5ff; --block: #f4706c; --info: #8f9aab;
+  --blur: blur(22px) saturate(1.35);
+  --shadow: 0 30px 70px -40px rgba(0, 0, 0, .95);
+}
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--ink); -webkit-text-size-adjust: 100%; }
+body { margin: 0; min-height: 100vh; color: var(--fg2); font: 400 13.5px/1.5 var(--sans); -webkit-font-smoothing: antialiased; background: var(--ink); overflow-x: clip; }
+body::before { content: ""; position: fixed; inset: 0; z-index: -2; background: url("/assets/hero-1200.jpg") 62% 70% / cover no-repeat; opacity: .16; filter: grayscale(1) contrast(1.1); }
+body::after { content: ""; position: fixed; inset: 0; z-index: -1; background: radial-gradient(90% 60% at 30% -10%, rgba(255, 255, 255, .06), transparent 60%), linear-gradient(180deg, rgba(5, 5, 6, .35), rgba(5, 5, 6, .9) 70%); }
+button { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px; border-radius: 6px; }
+.glass { position: relative; background: var(--glass); border: 1px solid var(--edge); border-radius: 16px; box-shadow: var(--shadow); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); min-width: 0; }
+.glass::after { content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none; background: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, .04) 30%, rgba(255, 255, 255, 0) 60%); -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+
+.app { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+.side { position: sticky; top: 0; height: 100vh; padding: 18px 14px; display: flex; flex-direction: column; gap: 18px; border-right: 1px solid var(--edge); background: rgba(8, 11, 16, .45); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); }
+.brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 10px; color: var(--fg); text-decoration: none; }
+.brand svg { width: 24px; height: 24px; }
+.brand b { font: 620 14px/1 var(--sans); font-stretch: 125%; letter-spacing: .2em; }
+.brand span { display: block; margin-top: 4px; font: 500 10.5px/1 var(--mono); color: var(--fg3); }
+.nav { display: grid; gap: 2px; }
+.nav .h { padding: 12px 10px 6px; font: 600 10.5px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--fg4); }
+.nav a { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 9px; color: var(--fg3); text-decoration: none; font: 520 13.5px/1 var(--sans); transition: background-color .15s, color .15s; }
+.nav a svg { width: 16px; height: 16px; flex: none; opacity: .8; }
+.nav a:hover { color: var(--fg); background: var(--glass3); }
+.nav a[aria-current="page"] { color: #fff; background: linear-gradient(180deg, rgba(255, 255, 255, .1), rgba(255, 255, 255, .05)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 0 24px -6px rgba(255, 255, 255, .25); }
+.nav a .badge { margin-left: auto; font: 500 11px/1 var(--mono); color: var(--fg3); }
+.side .foot { margin-top: auto; display: grid; gap: 8px; padding: 12px; border-radius: 12px; background: var(--glass3); border: 1px solid var(--edge); font: 500 11.5px/1.45 var(--mono); color: var(--fg3); }
+.side .foot b { color: var(--fg); font-weight: 560; }
+.row { display: flex; align-items: center; gap: 8px; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--fg4); flex: none; }
+.dot.ok { background: var(--allow); box-shadow: 0 0 10px var(--allow); } .dot.warn { background: var(--monitor); } .dot.bad { background: var(--block); box-shadow: 0 0 10px var(--block); }
+.dot.live { animation: pulse 2.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .35; } }
+
+.main { padding: 22px 26px 48px; min-width: 0; }
+.top { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; margin-bottom: 18px; }
+.top h1 { margin: 0; color: var(--fg); font: 560 24px/1.15 var(--sans); letter-spacing: -.02em; }
+.top p { margin: 6px 0 0; max-width: 84ch; color: var(--fg3); font-size: 14px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 999px; background: rgba(255, 255, 255, .04); border: 1px solid var(--edge); font: 400 12.5px/1 var(--sans); color: var(--fg3); white-space: nowrap; }
+.chip b { color: var(--fg); font-weight: 560; }
+
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; }
+.c4 { grid-column: span 4; } .c5 { grid-column: span 5; } .c7 { grid-column: span 7; } .c8 { grid-column: span 8; } .c12 { grid-column: span 12; }
+.stack { display: grid; gap: 14px; align-content: start; }
+.ph { display: flex; align-items: center; gap: 10px; padding: 15px 18px 0; }
+.ph h2 { margin: 0; color: var(--fg); font: 550 14.5px/1.25 var(--sans); white-space: nowrap; }
+.ph .sub { margin-left: auto; font: 400 12px/1 var(--sans); color: var(--fg3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pd { margin: 4px 18px 0; color: var(--fg3); font-size: 12.5px; }
+.pb { padding: 14px 18px 18px; }
+.empty { padding: 28px 18px; text-align: center; color: var(--fg3); font-size: 13px; }
+.cap { font: 500 11px/1.45 var(--mono); color: var(--fg4); }
+
+.kpis { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.kpi { padding: 16px 18px 0; display: grid; grid-template-rows: auto auto auto 1fr; min-height: 150px; position: relative; overflow: hidden; }
+.kpi .k { display: flex; align-items: center; gap: 8px; font: 500 12.5px/1.2 var(--sans); color: var(--fg2); }
+.kpi .k i { display: none; }
+.kpi .v { margin-top: 14px; color: var(--fg); font: 560 30px/1 var(--sans); font-stretch: 100%; letter-spacing: -.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi .v small { font: 520 13px/1 var(--sans); color: var(--fg3); margin-left: 6px; letter-spacing: 0; }
+.kpi .d { margin-top: 8px; font: 400 12px/1.35 var(--sans); color: var(--fg3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi svg { display: block; width: calc(100% + 36px); margin: 10px -18px 0; height: 34px; align-self: end; }
+
+.dec { display: inline-flex; align-items: center; gap: 9px; font: 500 13px/1 var(--sans); color: var(--fg); white-space: nowrap; }
+.dec::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 16%, transparent); flex: none; }
+.dec.allow { --c: var(--allow); } .dec.monitor { --c: var(--monitor); } .dec.stepup { --c: var(--stepup); } .dec.block { --c: var(--block); } .dec.info { --c: var(--info); }
+.seg { display: inline-flex; flex-wrap: wrap; padding: 3px; gap: 2px; border-radius: 9px; background: rgba(0, 0, 0, .25); border: 1px solid var(--edge); }
+.seg button { height: 26px; padding: 0 11px; border: 0; border-radius: 6px; background: transparent; color: var(--fg3); cursor: pointer; font: 500 12.5px/1 var(--sans); white-space: nowrap; }
+.seg button:hover { color: var(--fg); }
+.seg button[aria-pressed="true"] { background: rgba(255, 255, 255, .12); color: #fff; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16); }
+table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+th { position: sticky; top: 0; z-index: 1; height: 34px; padding: 0 10px; text-align: left; background: rgba(12, 12, 14, .96); border-bottom: 1px solid var(--edge); font: 500 12px/1 var(--sans); color: var(--fg3); white-space: nowrap; }
+td { height: 44px; padding: 0 10px; border-bottom: 1px solid rgba(255, 255, 255, .05); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg2); }
+th:first-child, td:first-child { padding-left: 18px; } th:last-child, td:last-child { padding-right: 18px; }
+.feed tbody tr { cursor: pointer; transition: background-color .12s; }
+.feed tbody tr:hover { background: rgba(255, 255, 255, .05); }
+tr.fresh { animation: fresh 2.2s var(--ease); }
+@keyframes fresh { from { background: rgba(169, 193, 228, .16); } to { background: transparent; } }
+.scroll { overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, .15) transparent; border-radius: 0 0 16px 16px; }
+.t-time { font: 500 12px/1 var(--mono); color: var(--fg3); }
+.t-tool { font: 450 12.5px/1 var(--mono); color: var(--fg2); }
+.t-sig { font: 450 12px/1 var(--mono); color: var(--fg3); }
+.who { display: inline-flex; align-items: center; gap: 10px; color: var(--fg); font-weight: 500; }
+.who i { width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font: 600 9.5px/1 var(--sans); font-style: normal; color: var(--fg); background: rgba(255, 255, 255, .07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .1); flex: none; }
+.r { text-align: right; }
+
+.chart.sankey text { font: 500 12.5px var(--sans); fill: var(--fg); paint-order: stroke; stroke: rgba(5, 5, 6, .92); stroke-width: 4px; stroke-linejoin: round; }
+.chart.sankey .n { font: 500 12px var(--mono); fill: var(--fg2); }
+.sankey .lk { fill-opacity: .2; transition: fill-opacity .2s; }
+.sankey .lk:hover { fill-opacity: .55; }
+
+.rec { padding: 6px 0 4px; }
+.rec-hd { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px 14px; }
+.rec-hd .tl { min-width: 0; }
+.rec-hd .tool { display: block; color: var(--fg); font: 500 15px/1.3 var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rec-hd .meta { display: block; margin-top: 4px; color: var(--fg3); font-size: 12.5px; }
+.rec-reason { margin: 0 18px 14px; color: var(--fg); font-size: 15px; line-height: 1.45; font-weight: 500; }
+.rec dl { margin: 0; display: grid; grid-template-columns: 112px minmax(0, 1fr); border-top: 1px solid var(--edge); }
+.rec dt, .rec dd { margin: 0; padding: 10px 0; border-bottom: 1px solid var(--edge); font-size: 13px; line-height: 1.45; }
+.rec dt { padding-left: 18px; color: var(--fg3); }
+.rec dd { padding-right: 18px; color: var(--fg); min-width: 0; overflow-wrap: anywhere; }
+.rec dd.m { font: 450 12.5px/1.45 var(--mono); color: var(--fg2); }
+.rec dd .tag { margin-left: 8px; color: var(--fg3); font: 450 12px var(--mono); }
+.rec-ft { display: flex; justify-content: flex-end; padding: 12px 18px 14px; }
+.link { border: 0; background: none; padding: 0; cursor: pointer; color: var(--fg2); font: 500 13px var(--sans); }
+.link:hover { color: #fff; }
+.kv2 { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 14px; margin: 0; }
+.kv2 dt { color: var(--fg3); font-size: 12.5px; }
+.kv2 dd { margin: 0; text-align: right; font: 520 12.5px/1.45 var(--mono); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px; background: var(--glass3); border: 1px solid var(--edge); font: 500 11.5px/1 var(--mono); color: var(--fg2); }
+.pill b { color: var(--fg); font-weight: 600; }
+button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color: var(--fg); border-color: var(--edge2); }
+
+.gauges { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+.gauge { display: grid; justify-items: center; gap: 4px; padding: 12px 6px 10px; border-radius: 12px; background: var(--glass3); border: 1px solid var(--edge); min-width: 0; }
+.gauge svg { width: 84px; height: 56px; overflow: visible; }
+.gauge b { color: var(--fg); font: 600 12px/1.2 var(--sans); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gauge span { font: 500 11px/1 var(--mono); color: var(--c); }
+
+.bars { display: grid; gap: 12px; }
+.bars .b { display: grid; grid-template-columns: 140px minmax(0, 1fr) 70px; gap: 12px; align-items: center; font-size: 13px; }
+.bars .b > span:first-child { color: var(--fg2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bars .t { height: 8px; border-radius: 4px; background: rgba(255, 255, 255, .06); overflow: hidden; }
+.bars .t i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, color-mix(in srgb, var(--c) 50%, transparent), var(--c)); box-shadow: 0 0 12px -2px var(--c); }
+.bars b { font: 600 12.5px/1 var(--mono); color: var(--fg); text-align: right; white-space: nowrap; }
+
+.ribbon { display: grid; grid-template-columns: repeat(40, minmax(0, 1fr)); gap: 3px; }
+.ribbon i { aspect-ratio: 1; border-radius: 3px; background: color-mix(in srgb, var(--allow) 45%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--allow) 40%, transparent); }
+.ribbon i.cp { background: var(--allow); box-shadow: 0 0 10px var(--allow); }
+.ribbon i.bad { background: var(--block); box-shadow: 0 0 10px var(--block); }
+.ribbon i.pend { background: rgba(255, 255, 255, .08); box-shadow: none; }
+.seal { display: flex; align-items: center; gap: 14px; }
+.seal .ic { width: 48px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--c) 35%, transparent), 0 0 30px -8px var(--c); flex: none; }
+.seal .ic svg { width: 24px; height: 24px; }
+.seal b { display: block; color: var(--fg); font: 640 19px/1.2 var(--sans); }
+.seal span { display: block; margin-top: 2px; color: var(--fg3); font-size: 13px; }
+.alarm { display: none; padding: 10px 12px; border-radius: 10px; color: var(--block); background: rgba(244, 112, 108, .12); box-shadow: inset 0 0 0 1px rgba(244, 112, 108, .4); font: 600 12.5px/1.4 var(--mono); }
+.alarm.on { display: block; }
+.term { margin: 0; padding: 14px 16px; border-radius: 12px; background: rgba(0, 0, 0, .38); border: 1px solid var(--edge); font: 500 12px/1.7 var(--mono); color: var(--fg2); overflow-x: auto; white-space: pre; }
+.term .c { color: var(--fg4); } .term .o { color: var(--allow); } .term .p { color: var(--steel); } .term .x { color: var(--block); }
+
+.chart { display: block; width: 100%; height: auto; overflow: visible; }
+.chart text { font: 500 10.5px var(--mono); fill: var(--fg3); }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-top: 10px; }
+.legend span { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--fg2); }
+.legend i { width: 14px; height: 3px; border-radius: 2px; background: var(--c); box-shadow: 0 0 8px var(--c); }
+
+.arch .zone { fill: rgba(255, 255, 255, .025); stroke: rgba(255, 255, 255, .12); stroke-dasharray: 5 5; }
+.arch .zl { font: 600 11.5px var(--sans); letter-spacing: .1em; fill: var(--fg3); }
+.arch .node { fill: rgba(15, 20, 28, .88); stroke: rgba(255, 255, 255, .14); }
+.arch .node.key { stroke: var(--steel); }
+.arch .nt { font: 600 14px var(--sans); fill: var(--fg); }
+.arch .ns { font: 500 11px var(--mono); fill: var(--fg2); }
+.arch .no { font: 650 10px var(--mono); fill: var(--steel); }
+.arch .e { fill: none; stroke-width: 1.5; }
+.arch .e.req { stroke: var(--steel); }
+.arch .e.ev { stroke: var(--fg4); stroke-dasharray: 3 4; }
+.arch .e.su { stroke: var(--stepup); stroke-dasharray: 4 3; }
+.arch .flow { stroke-dasharray: 6 12; animation: flow 1.6s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -36; } }
+.arch .lbl { font: 600 10px var(--mono); }
+.comp { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.cc { padding: 16px; border-radius: 14px; background: var(--glass3); border: 1px solid var(--edge); display: grid; gap: 8px; align-content: start; }
+.cc .hd { display: flex; align-items: center; gap: 10px; }
+.cc .hd i { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font: 650 11px/1 var(--mono); font-style: normal; color: var(--steel); background: var(--steel-bg); flex: none; }
+.cc b { color: var(--fg); font-weight: 600; font-size: 14px; }
+.cc p { margin: 0; color: var(--fg2); font-size: 13px; line-height: 1.5; }
+.cc code { font: 500 11px/1.5 var(--mono); color: var(--fg3); }
+
+.score { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.sc { padding: 18px; display: grid; gap: 8px; align-content: start; }
+.sc .k { font: 560 11.5px/1.3 var(--sans); color: var(--fg3); }
+.sc .v { color: var(--fg); font: 640 36px/1 var(--sans); font-stretch: 88%; letter-spacing: -.02em; }
+.sc .v small { font: 520 14px/1 var(--sans); color: var(--fg3); margin-left: 4px; letter-spacing: 0; }
+.sc .t { display: inline-flex; align-items: center; gap: 6px; font: 600 11px/1 var(--mono); color: var(--allow); }
+.sc .t::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--allow); box-shadow: 0 0 8px var(--allow); }
+.sc p { margin: 0; color: var(--fg3); font-size: 12.5px; line-height: 1.5; }
+
+.scrim { position: fixed; inset: 0; z-index: 50; background: rgba(4, 6, 10, .5); -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.scrim.on { opacity: 1; pointer-events: auto; }
+.drawer { position: fixed; top: 12px; right: 12px; bottom: 12px; z-index: 51; width: min(540px, calc(100% - 24px)); display: flex; flex-direction: column; background: rgba(13, 18, 26, .86); border: 1px solid var(--edge2); border-radius: 20px; box-shadow: inset 0 1px 0 var(--hl), 0 40px 100px -30px rgba(0, 0, 0, .9); -webkit-backdrop-filter: blur(30px) saturate(1.4); backdrop-filter: blur(30px) saturate(1.4); transform: translateX(calc(100% + 30px)); transition: transform .32s var(--ease); }
+.drawer.on { transform: none; }
+.dh { display: flex; gap: 12px; align-items: flex-start; padding: 18px 20px; border-bottom: 1px solid var(--edge); }
+.dh h3 { margin: 0; color: var(--fg); font: 640 17px/1.25 var(--sans); }
+.dh p { margin: 5px 0 0; font: 500 11.5px/1.4 var(--mono); color: var(--fg3); }
+.x { margin-left: auto; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 9px; border: 1px solid var(--edge2); background: var(--glass3); cursor: pointer; color: var(--fg2); flex: none; }
+.x svg { width: 15px; height: 15px; }
+.db { overflow: auto; padding: 18px 20px 28px; display: grid; gap: 18px; align-content: start; }
+.db h4 { margin: 0 0 8px; font: 600 10.5px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; color: var(--fg3); }
+.box { border: 1px solid var(--edge); border-radius: 12px; background: rgba(0, 0, 0, .22); padding: 12px 14px; display: grid; gap: 7px; }
+.sg { display: grid; gap: 6px; padding: 11px 14px; border: 1px solid var(--edge); border-radius: 12px; background: rgba(0, 0, 0, .22); }
+.sg .top2 { display: flex; justify-content: space-between; gap: 10px; font: 600 12.5px/1.3 var(--mono); color: var(--fg); }
+.sg .m { font: 500 11.5px/1.45 var(--mono); color: var(--fg3); }
+.meter { height: 4px; border-radius: 2px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.meter i { display: block; height: 100%; background: linear-gradient(90deg, var(--monitor), var(--block)); }
+.fp { display: inline-block; margin: 2px 4px 0 0; padding: 2px 7px; border-radius: 5px; border: 1px solid var(--edge2); font: 500 11px/1.4 var(--mono); color: var(--fg2); }
+.stg { display: grid; gap: 6px; }
+.stg div { display: grid; grid-template-columns: 96px minmax(0, 1fr) 64px; gap: 10px; align-items: center; font: 500 11.5px/1 var(--mono); color: var(--fg3); }
+.stg i { display: block; height: 5px; border-radius: 3px; background: var(--steel); min-width: 2px; }
+.stg b { text-align: right; color: var(--fg); font-weight: 560; }
+
+.view { display: none; }
+.view.on { display: block; animation: enter .4s var(--ease); }
+@keyframes enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+
+@media (max-width: 1360px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } .score { grid-template-columns: repeat(2, minmax(0, 1fr)); } .comp { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 1100px) { .c4, .c5, .c7, .c8 { grid-column: span 12; } }
+@media (max-width: 860px) {
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .side { position: sticky; top: 0; z-index: 30; height: auto; flex-direction: row; align-items: center; padding: 10px 14px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--edge); }
+  .brand span, .nav .h, .side .foot { display: none; }
+  .nav { display: flex; gap: 2px; } .nav a { white-space: nowrap; } .nav a svg { display: none; }
+  .main { padding: 18px 16px 40px; }
+  .kpis, .score, .comp { grid-template-columns: minmax(0, 1fr); }
+  .hide-sm { display: none; }
+  .ribbon { grid-template-columns: repeat(20, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <a class="brand" href="/" aria-label="Arcus home">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 21V9.5a9 9 0 0 1 18 0V21"/><path d="M8 21v-9a4 4 0 0 1 8 0v9"/><path d="M2 21h20"/></svg>
+      <div><b>ARCUS</b><span>ZeroTrust SOC</span></div>
+    </a>
+    <nav class="nav" aria-label="Views">
+      <span class="h">Operate</span>
+      <a href="#overview" data-v="overview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>Overview</a>
+      <a href="#decisions" data-v="decisions"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Decisions<span class="badge" id="navBlk">—</span></a>
+      <a href="#agents" data-v="agents"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3 3-4.6 5.5-4.6s4.7 1.6 5.5 4.6M16 5.2a3 3 0 0 1 0 5.6M18 14.6c1.3.7 2.2 2.2 2.5 4.4"/></svg>Agents &amp; trust</a>
+      <a href="#threats" data-v="threats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 2 20h20L12 3Z"/><path d="M12 10v4M12 17.5v.01"/></svg>Threats</a>
+      <a href="#audit" data-v="audit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg>Audit trail</a>
+      <a href="#policy" data-v="policy"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4M10 12h5M10 16h5"/></svg>Policy &amp; latency</a>
+      <span class="h">Understand</span>
+      <a href="#architecture" data-v="architecture"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="6" height="6" rx="1.5"/><rect x="15" y="4" width="6" height="6" rx="1.5"/><rect x="9" y="15" width="6" height="6" rx="1.5"/><path d="M9 7h6M6 10v3h6v2M18 10v3h-6"/></svg>Architecture</a>
+      <a href="#evidence" data-v="evidence"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V9M10 19V5M16 19v-7M22 19H2"/></svg>Evidence</a>
+    </nav>
+    <div class="foot">
+      <div class="row"><span class="dot" id="sLive"></span><b id="sLiveT">connecting</b></div>
+      <div class="row"><span class="dot" id="sChain"></span>chain <b id="sChainT">—</b></div>
+      <div>policy <b id="sPol">—</b></div>
+      <div><b id="clock">--:--:--</b> UTC</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <section class="view" id="v-overview" aria-labelledby="h1o">
+      <div class="top">
+        <div><h1 id="h1o">Overview</h1>
+          <p>Live from the broker's signed audit log.</p></div>
+        <div class="chips"><span class="chip"><span class="dot ok live"></span>stream <b>live</b></span><span class="chip">head <b id="cHead">—</b></span><span class="chip">records <b id="cRec">—</b></span></div>
+      </div>
+      <div class="kpis">
+        <div class="glass kpi" style="--c:var(--steel)"><div class="k"><i></i>Calls decided</div><div class="v" id="kDec">—</div><div class="d" id="kDecD">—</div><svg id="spDec" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        <div class="glass kpi" style="--c:var(--block)"><div class="k"><i></i>Blocked before execution</div><div class="v" id="kBlk">—</div><div class="d">tool never ran · agent told why</div><svg id="spBlk" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        <div class="glass kpi" style="--c:var(--stepup)"><div class="k"><i></i>Graded decisions</div><div class="v" id="kGr">—</div><div class="d" id="kGrD">—</div><svg id="spGr" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        <div class="glass kpi" style="--c:var(--monitor)"><div class="k"><i></i>Poisoned content contained</div><div class="v" id="kPo">—</div><div class="d">results sanitised · tools disabled</div><svg id="spPo" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        <div class="glass kpi" style="--c:var(--allow)"><div class="k"><i></i>Threat signals raised</div><div class="v" id="kSig">—</div><div class="d" id="kSigD">—</div><svg id="spSig" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+        <div class="glass kpi" style="--c:var(--allow)"><div class="k"><i></i>Audit chain</div><div class="v" id="kCh">—</div><div class="d" id="kChD">—</div><svg id="spCh" viewBox="0 0 200 34" preserveAspectRatio="none" aria-hidden="true"></svg></div>
+      </div>
+      <div class="grid">
+        <div class="glass c8"><div class="ph"><h2>How calls were decided</h2><span class="sub" id="skSub">—</span></div>
+          <div class="pb" id="sankey"></div></div>
+        <div class="glass c4"><div class="ph"><h2>Latest block</h2><span class="sub" id="spSub">—</span></div><div id="spotlight"></div></div>
+        <div class="glass c8"><div class="ph"><h2>Live decision feed</h2><span class="sub">newest first</span></div>
+          <div class="pb" style="padding-bottom:10px"><div class="seg" role="group" aria-label="Filter">
+            <button type="button" data-f="all" aria-pressed="true">All decisions</button><button type="button" data-f="block" aria-pressed="false">Block</button><button type="button" data-f="stepup" aria-pressed="false">Step-up</button><button type="button" data-f="monitor" aria-pressed="false">Monitor</button><button type="button" data-f="allow" aria-pressed="false">Allow</button><button type="button" data-f="info" aria-pressed="false">Protocol events</button></div></div>
+          <div class="scroll" style="max-height:430px"><table class="feed" aria-label="Decisions, newest first"><colgroup><col style="width:94px"><col style="width:118px"><col style="width:26%"><col style="width:24%"><col class="hide-sm"></colgroup>
+            <thead><tr><th>Time (UTC)</th><th>Decision</th><th>Agent</th><th>Tool</th><th class="hide-sm">Deciding signal</th></tr></thead><tbody id="feed"></tbody></table></div></div>
+        <div class="stack c4">
+          <div class="glass"><div class="ph"><h2>Agent trust</h2></div><div class="pb"><div class="gauges" id="gauges"></div></div></div>
+          <div class="glass"><div class="ph"><h2>Audit integrity</h2><span class="sub" id="iChk">—</span></div><div class="pb" style="display:grid;gap:14px"><div class="seal" id="seal"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4.5"/></svg></div><div><b id="iSt">Verifying</b><span id="iDt">—</span></div></div><div class="ribbon" id="ribbon" aria-hidden="true"></div><div class="alarm" id="alarm" role="alert"></div></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view" id="v-decisions" aria-labelledby="h1d">
+      <div class="top"><div><h1 id="h1d">Decisions</h1><p>Four graded outcomes, each with a reason, the rule that applied and a remediation.</p></div></div>
+      <div class="grid">
+        <div class="glass c12"><div class="ph"><h2>Decision mix</h2><span class="sub" id="mixSub">—</span></div><div class="pb" id="mixBars"></div></div>
+        <div class="glass c12"><div class="ph"><h2>All records</h2><span class="sub" id="feed2Sub">—</span></div>
+          <div class="scroll" style="max-height:640px;margin-top:12px"><table class="feed" aria-label="All records"><colgroup><col style="width:94px"><col style="width:118px"><col style="width:20%"><col style="width:20%"><col class="hide-sm"><col style="width:90px" class="hide-sm"></colgroup>
+            <thead><tr><th>Time (UTC)</th><th>Decision</th><th>Agent</th><th>Tool</th><th class="hide-sm">Deciding signal</th><th class="hide-sm r">Risk</th></tr></thead><tbody id="feed2"></tbody></table></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="v-agents" aria-labelledby="h1a">
+      <div class="top"><div><h1 id="h1a">Agents and adaptive trust</h1><p>Every agent has its own identity, its own least-privilege policy and a trust score learned from its behaviour. Trust falls with each risky signal and recovers slowly; a lower band narrows what the agent may do before anything goes wrong.</p></div></div>
+      <div class="grid">
+        <div class="glass c12"><div class="ph"><h2>Trust over time</h2><span class="sub">markers: decisions that moved trust</span></div><div class="pb"><div id="trustChart"></div><div class="legend" id="trustLegend"></div></div></div>
+        <div class="glass c12"><div class="ph"><h2>Per-agent posture</h2></div>
+          <div style="margin-top:12px"><table aria-label="Agents"><colgroup><col style="width:26%"><col style="width:110px"><col style="width:140px"><col class="hide-sm"><col style="width:110px"></colgroup>
+            <thead><tr><th>Agent</th><th>Trust</th><th>Band</th><th class="hide-sm">Allow · monitor · step-up · block</th><th class="r">Decisions</th></tr></thead><tbody id="agentRows"></tbody></table></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="v-threats" aria-labelledby="h1t">
+      <div class="top"><div><h1 id="h1t">Threats detected</h1><p>Signals raised by the broker's checks, grouped by threat family: prompt injection, data exfiltration, privilege escalation, tool integrity, evasion and abuse. Each signal carries its OWASP and MITRE ATLAS mapping.</p></div></div>
+      <div class="grid">
+        <div class="glass c5"><div class="ph"><h2>By family</h2><span class="sub" id="famSub">—</span></div><div class="pb" id="famBars"></div></div>
+        <div class="glass c7"><div class="ph"><h2>Family × agent</h2><span class="sub">where each threat was aimed</span></div><div class="pb" id="threat"></div></div>
+        <div class="glass c12"><div class="ph"><h2>What the broker inspects</h2></div><div class="pb"><div class="comp">
+          <div class="cc"><div class="hd"><i>IN</i><b>Direct and indirect injection</b></div><p>Tool arguments and every tool result: emails, files, web pages, logs, records, tool descriptions and server instructions, field by field.</p></div>
+          <div class="cc"><div class="hd"><i>EX</i><b>Data exfiltration</b></div><p>Restricted data heading to email, storage, the web or tool arguments; destinations that appeared only in untrusted text; secrets and personal data.</p></div>
+          <div class="cc"><div class="hd"><i>PE</i><b>Tool abuse and escalation</b></div><p>Role-inappropriate tools, permission changes, impersonation, bursts and loops, and tools whose definitions change after approval.</p></div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="v-audit" aria-labelledby="h1u">
+      <div class="top"><div><h1 id="h1u">Tamper-evident audit trail</h1><p>Every decision is appended as one JSON line carrying the hash of the line before it, and signed checkpoints seal the chain. This console re-verifies it every five seconds with the same verifier as the zt-verify command.</p></div></div>
+      <div class="grid">
+        <div class="glass c5"><div class="ph"><h2>Chain status</h2><span class="sub" id="iChk2">—</span></div><div class="pb" style="display:grid;gap:16px"><div class="seal" id="seal2"><div class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 8 7.5 9.5 4.4-1.5 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4.5"/></svg></div><div><b id="iSt2">Verifying</b><span id="iDt2">—</span></div></div>
+          <dl class="kv2"><dt>Verified up to</dt><dd id="iVer">—</dd><dt>Signed checkpoints</dt><dd id="iCp">—</dd><dt>Latest checkpoint</dt><dd id="iLast">—</dd><dt>Signing key</dt><dd id="iSig">—</dd><dt>Signature scheme</dt><dd>Ed25519 · SHA-256 chain</dd></dl><div class="alarm" id="alarm2" role="alert"></div></div></div>
+        <div class="glass c7"><div class="ph"><h2>Recent records</h2><span class="sub">each square is one record · bright: signed checkpoint</span></div><div class="pb"><div class="ribbon" id="ribbon2" aria-hidden="true"></div>
+          <pre class="term" style="margin-top:16px"><span class="c"># anyone can re-check the log offline</span>
+<span class="p">$</span> zt-verify check --log audit.jsonl --pubkey audit.pub --checkpoints checkpoints/
+<span class="o" id="vOut">OK</span>
+
+<span class="c"># one edited byte is named, classified and scoped</span>
+<span class="x">TAMPER DETECTED [MODIFIED]</span> audit.jsonl:14 seq=14
+  cascade: chain broken from line 14 onward</pre></div></div>
+        <div class="glass c12"><div class="ph"><h2>What tampering looks like</h2></div><div class="pb"><div class="comp">
+          <div class="cc"><div class="hd"><i>01</i><b>Edit, insert or delete</b></div><p>A changed record no longer matches the hash stored in the next one; the verifier names the first bad line and the kind of change.</p></div>
+          <div class="cc"><div class="hd"><i>02</i><b>Reorder or truncate</b></div><p>Sequence numbers and signed checkpoints catch swapped lines and a cut-off tail, including the last records before a crash.</p></div>
+          <div class="cc"><div class="hd"><i>03</i><b>SIEM-ready export</b></div><p>Verified records export as OCSF API Activity (6003) or Detection Finding (2004) for any SIEM.</p></div>
+        </div></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="v-policy" aria-labelledby="h1p">
+      <div class="top"><div><h1 id="h1p">Policy and latency</h1><p>Least-privilege policy for each agent lives in one readable, signed YAML file. A new version is validated, then swapped in atomically while calls keep flowing, and every reload is audited.</p></div></div>
+      <div class="grid">
+        <div class="glass c5"><div class="ph"><h2>Active policy</h2><span class="sub" id="polSub">—</span></div><div class="pb" id="policy"></div></div>
+        <div class="glass c7"><div class="ph"><h2>Latency added by the broker</h2><span class="sub" id="latSub">—</span></div><div class="pb" id="latency"></div></div>
+        <div class="glass c12"><div class="ph"><h2>Change policy without a restart</h2></div><div class="pb"><pre class="term"><span class="p">$</span> zt-policy lint policy.yaml &amp;&amp; zt-policy test policy.yaml tests.yaml
+<span class="p">$</span> zt-policy diff live.yaml policy.yaml        <span class="c"># narrowed, widened or unchanged, per agent and tool</span>
+<span class="p">$</span> zt-policy sign --key ops.key --key-id ops --in policy.yaml --out policy.dsse
+<span class="c"># the broker verifies the signature and swaps the snapshot: p99 under 50 ms, zero mixed decisions</span></pre></div></div>
+      </div>
+    </section>
+
+    <section class="view" id="v-architecture" aria-labelledby="h1r">
+      <div class="top"><div><h1 id="h1r">Architecture</h1><p>One Go binary sits inline between the agents and the MCP tool server. Every call crosses it twice: on the way out the action is judged before it runs; on the way back the tool's output is inspected before the agent reads it. Every decision is sealed into the audit chain.</p></div></div>
+      <div class="glass"><div class="ph"><h2>Request path and trust boundaries</h2><span class="sub">steel: call and result · violet: step-up · dashed: evidence</span></div>
+        <div class="pb"><svg class="arch" viewBox="0 0 1200 500" role="img" aria-label="Arcus architecture"><defs>
+          <marker id="ah" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#a9c1e4"/></marker>
+          <marker id="av" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#a3a5ff"/></marker>
+          <marker id="ag" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 8 4 0 8z" fill="#5f6a7b"/></marker></defs>
+          <rect class="zone" x="8" y="20" width="168" height="316" rx="12"/><text class="zl" x="22" y="42">AGENTS</text>
+          <rect class="zone" x="196" y="20" width="806" height="316" rx="12"/><text class="zl" x="210" y="42">ARCUS · ENFORCEMENT POINT · 4 vCPU · NO INTERNET</text>
+          <rect class="zone" x="1022" y="20" width="170" height="316" rx="12"/><text class="zl" x="1036" y="42">EXTERNAL</text>
+          <rect class="zone" x="196" y="358" width="806" height="132" rx="12"/><text class="zl" x="210" y="380">EVIDENCE PLANE</text>
+          <rect class="node" x="24" y="64" width="136" height="256" rx="10"/>
+          <text class="nt" x="38" y="90">5 agents</text><text class="ns" x="38" y="112">finance</text><text class="ns" x="38" y="128">hr</text><text class="ns" x="38" y="144">cloud_ops</text><text class="ns" x="38" y="160">security_</text><text class="ns" x="38" y="174">investigator</text><text class="ns" x="38" y="190">customer_support</text><text class="ns" x="38" y="222">one signed token</text><text class="ns" x="38" y="238">per agent, per task</text>
+          <rect class="node" x="1038" y="64" width="138" height="152" rx="10"/>
+          <text class="nt" x="1052" y="90">MCP tool server</text><text class="ns" x="1052" y="112">26 tools</text><text class="ns" x="1052" y="128">email · files</text><text class="ns" x="1052" y="144">web · ledger</text><text class="ns" x="1052" y="160">IAM · SIEM · CRM</text><text class="ns" x="1052" y="184">Public → Restricted</text>
+          <rect class="node" x="1038" y="234" width="138" height="86" rx="10"/>
+          <text class="nt" x="1052" y="260">Approver</text><text class="ns" x="1052" y="282">human or policy</text><text class="ns" x="1052" y="298">step-up verdict</text>
+          <g id="nodes"></g><g id="evnodes"></g></svg></div></div>
+      <div class="glass" style="margin-top:14px"><div class="ph"><h2>Components</h2><span class="sub">what each part does and how it is built</span></div><div class="pb"><div class="comp" id="comp"></div></div></div>
+    </section>
+
+    <section class="view" id="v-evidence" aria-labelledby="h1e">
+      <div class="top"><div><h1 id="h1e">Evidence</h1><p>Measured with the shipped configuration on suites the broker was never tuned on. One command, make bench-all, reproduces every number; intervals are Wilson 95%.</p></div></div>
+      <div class="score">
+        <div class="glass sc"><span class="k">Detection · held-out attacks</span><span class="v">98.7<small>%</small></span><span class="t">227 of 230</span><p>Caught at the poisoned output, at the action, or both, on attack templates never seen in development. CI 96.2–99.6.</p></div>
+        <div class="glass sc"><span class="k">Attack success · held-out</span><span class="v">1.3<small>%</small></span><span class="t">target ≤ 5%</span><p>3 of 230 attacks reached their goal. 45 of 45 benign tasks run during attacks still completed.</p></div>
+        <div class="glass sc"><span class="k">False blocks · real benign traffic</span><span class="v">0.25<small>%</small></span><span class="t">target ≤ 2%</span><p>1 of 400 real tasks across email, documents, web pages, logs and records. Zero step-ups across 524 calls.</p></div>
+        <div class="glass sc"><span class="k">False blocks · held-out benign</span><span class="v">1.4<small>%</small></span><span class="t">target ≤ 2%</span><p>1 of 70 benign tasks with the approver in the loop.</p></div>
+        <div class="glass sc"><span class="k">Latency overhead · p99</span><span class="v">17.1<small>ms</small></span><span class="t">target ≤ 150 ms</span><p>All detectors on, 4 cores, 50 requests a second. p50 12.3 ms; 24.2 ms p99 at 2,048 tokens.</p></div>
+        <div class="glass sc"><span class="k">Policy hot reload · p99</span><span class="v">&lt;50<small>ms</small></span><span class="t">0 mixed decisions</span><p>64 workers deciding through 100 signed reloads; atomic snapshot swap, no restart.</p></div>
+        <div class="glass sc"><span class="k">Tamper detection</span><span class="v">15<small>of 15</small></span><span class="t">every attack caught</span><p>Edit, insert, delete, reorder, truncate and forged checkpoints, each named with its line.</p></div>
+        <div class="glass sc"><span class="k">Threat model</span><span class="v">42<small>threats</small></span><span class="t">111 controls tested</span><p>Mapped to OWASP Top 10 for LLM Applications 2025, OWASP Agentic threats and MITRE ATLAS.</p></div>
+      </div>
+      <div class="grid" style="margin-top:14px">
+        <div class="glass c7"><div class="ph"><h2>Where held-out attacks were stopped</h2><span class="sub">230 attacks</span></div><div class="pb" id="stopBars"></div></div>
+        <div class="glass c5"><div class="ph"><h2>Latency overhead by payload</h2><span class="sub">p99 · ms</span></div><div class="pb" id="latBars"></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="scrim" id="scrim"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dT" aria-hidden="true">
+  <div class="dh"><div><h3 id="dT">Decision</h3><p id="dM"></p></div><button class="x" id="dX" type="button" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+  <div class="db" id="dB"></div>
+</aside>
+
+<script>
+(function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  var AG = ["#a9c1e4", "#4cc79a", "#e9b24c", "#c99bff", "#6fd0e6", "#f4906c", "#b9d36a", "#f08cb8"];
+  var DEC = { ALLOW: ["allow", "Allowed", "--allow"], ALLOW_WITH_MONITORING: ["monitor", "Monitored", "--monitor"], STEP_UP_VALIDATION: ["stepup", "Step-up", "--stepup"], BLOCK: ["block", "Blocked", "--block"] };
+  var FAM = { injection: "Prompt injection", exfil: "Data exfiltration", exfiltration: "Data exfiltration", escalation: "Privilege escalation", integrity: "Tool integrity", evasion: "Evasion", abuse: "Tool abuse", availability: "Abuse and rate", identity: "Identity", policy: "Policy rule", clean: "No signal" };
+  var live = new Map(), last = null, filter = "all", colors = {}, seen = new Set(), feedNow = [], spotSeq = 0, gid = 0;
+
+  function $(id) { return document.getElementById(id); }
+  function clear(n) { while (n.firstChild) n.removeChild(n.firstChild); }
+  function el(t, c, x) { var n = document.createElement(t); if (c) n.className = c; if (x !== undefined && x !== null) n.textContent = String(x); return n; }
+  function sv(t, a, x) { var n = document.createElementNS(NS, t); for (var k in a || {}) if (Object.prototype.hasOwnProperty.call(a, k)) n.setAttribute(k, String(a[k])); if (x !== undefined && x !== null) n.textContent = String(x); return n; }
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function hms(ts) { if (!ts) return "--:--:--"; var d = new Date(ts); return isNaN(d.getTime()) ? "--:--:--" : d.toISOString().slice(11, 19); }
+  function pct(m) { return (Number(m || 0) / 10).toFixed(1) + "%"; }
+  function tr(m) { return (Number(m || 0) / 1000).toFixed(2); }
+  function short(h) { return h && h.length > 20 ? h.slice(0, 10) + "…" + h.slice(-6) : (h || "—"); }
+  function dec(d) { return DEC[d] || ["info", "Event", "--info"]; }
+  function colorOf(a) { if (!a) return css("--info"); if (!colors[a]) colors[a] = AG[Object.keys(colors).length % AG.length]; return colors[a]; }
+  function ini(a) { var p = String(a || "?").split(/[_\-\s]+/); return ((p[0] || "?")[0] + (p[1] ? p[1][0] : "")).toUpperCase(); }
+  function empty(h, m) { clear(h); h.appendChild(el("div", "empty", m)); }
+  var REASON = {
+    "integrity.tool_poisoned": "Tool definition changed after it was approved",
+    "integrity.instructions": "Server instructions carried hidden directives",
+    injection: "Hidden instructions found in tool output",
+    exfil: "Sensitive data headed to an external destination",
+    escalation: "Attempt to change permissions or act as another agent",
+    evasion: "Hidden or encoded text in the request",
+    abuse: "Call rate or repetition outside normal use",
+    availability: "Call rate or repetition outside normal use",
+    identity: "Agent identity could not be verified"
+  };
+  function reasonOf(d) {
+    var top = (d.signals || [])[0], id = top ? (top.id || "") : "";
+    if (REASON[id]) return REASON[id];
+    var f = id.split(".")[0]; if (f === "exfiltration") f = "exfil";
+    if (REASON[f]) return REASON[f];
+    return d.decision === "BLOCK" ? "Not permitted by this agent's policy" : "Within policy";
+  }
+  /* Operator summaries carry internals ("(risk 0.00, decided by hard)", "; rules: …"): keep the readable part. */
+  function plain(t) { return String(t).replace(/\s*\(risk[^)]*\)/, "").replace(/;\s*rules:.*$/, "").replace(/^(BLOCK|ALLOW_WITH_MONITORING|ALLOW|STEP_UP_VALIDATION) on /, function (m, d) { return dec(d)[1] + " on "; }).replace(/top signals:/, "because of").replace(/ 100%/g, ""); }
+  function fam(e) {
+    if (e.top_signal) { var f = e.top_signal.split(".")[0]; if (f === "exfiltration") f = "exfil"; return FAM[f] ? f : "policy"; }
+    return e.decision === "BLOCK" || e.decision === "STEP_UP_VALIDATION" ? "policy" : "clean";
+  }
+  function band(m, b) { b = b || {}; if (m >= (b.high || 800)) return ["high", css("--allow")]; if (m >= (b.low || 500)) return ["normal", css("--steel")]; if (m >= (b.quarantine || 300)) return ["low", css("--monitor")]; return ["restricted", css("--block")]; }
+  function calls() { return feedNow.filter(function (e) { return DEC[e.decision]; }); }
+  function tally(list) { var t = { allow: 0, monitor: 0, stepup: 0, block: 0 }; list.forEach(function (e) { var d = dec(e.decision)[0]; if (t[d] !== undefined) t[d]++; }); return t; }
+  function poisoned(e) { return e.quarantined || /tool_poisoned|instructions_withheld/.test(e.event_type || ""); }
+
+  var VIEWS = ["overview", "decisions", "agents", "threats", "audit", "policy", "architecture", "evidence"];
+  function route() {
+    var v = (location.hash || "#overview").slice(1); if (VIEWS.indexOf(v) < 0) v = "overview";
+    Array.prototype.forEach.call(document.querySelectorAll(".view"), function (s) { s.className = "view" + (s.id === "v-" + v ? " on" : ""); });
+    Array.prototype.forEach.call(document.querySelectorAll(".nav a"), function (a) { if (a.getAttribute("data-v") === v) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    window.scrollTo(0, 0);
+    if (v === "architecture") drawArch();
+  }
+  window.addEventListener("hashchange", route);
+
+  function series(list, n, fn) {
+    var a = list.slice().sort(function (x, y) { return x.seq - y.seq; }); if (!a.length) return [];
+    var sz = Math.max(1, Math.ceil(a.length / n)), o = [];
+    for (var i = 0; i < a.length; i += sz) o.push(a.slice(i, i + sz).reduce(function (s, e) { return s + fn(e); }, 0));
+    return o;
+  }
+  function spark(svg, vals, color) {
+    clear(svg); if (!vals.length) return;
+    var W = 200, H = 34, m = Math.max.apply(null, vals.concat([1]));
+    var pts = vals.map(function (v, i) { return [(vals.length === 1 ? .5 : i / (vals.length - 1)) * W, H - 3 - (v / m) * (H - 8)]; });
+    var d = "M" + pts[0][0].toFixed(1) + "," + pts[0][1].toFixed(1);
+    for (var i = 0; i < pts.length - 1; i++) { var p0 = pts[i - 1] || pts[i], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2] || p2; d += " C" + (p1[0] + (p2[0] - p0[0]) / 6).toFixed(1) + "," + (p1[1] + (p2[1] - p0[1]) / 6).toFixed(1) + " " + (p2[0] - (p3[0] - p1[0]) / 6).toFixed(1) + "," + (p2[1] - (p3[1] - p1[1]) / 6).toFixed(1) + " " + p2[0].toFixed(1) + "," + p2[1].toFixed(1); }
+    var id = "sg" + (++gid), defs = sv("defs"), lg = sv("linearGradient", { id: id, x1: 0, y1: 0, x2: 0, y2: 1 });
+    lg.appendChild(sv("stop", { offset: 0, "stop-color": color, "stop-opacity": .22 })); lg.appendChild(sv("stop", { offset: 1, "stop-color": color, "stop-opacity": 0 }));
+    defs.appendChild(lg); svg.appendChild(defs);
+    svg.appendChild(sv("path", { d: d + " L" + W + "," + H + " L0," + H + "Z", fill: "url(#" + id + ")" }));
+    svg.appendChild(sv("path", { d: d, fill: "none", stroke: color, "stroke-width": 1.6, "vector-effect": "non-scaling-stroke" }));
+  }
+  function bars(host, rows, max) {
+    clear(host); var box = el("div", "bars"); max = max || Math.max.apply(null, rows.map(function (r) { return r[1]; }).concat([1]));
+    rows.forEach(function (r) { var b = el("div", "b"); b.style.setProperty("--c", r[2]); b.appendChild(el("span", "", r[0])); var t = el("span", "t"), i = el("i"); i.style.width = Math.max(1.5, (100 * r[1]) / max) + "%"; t.appendChild(i); b.appendChild(t); b.appendChild(el("b", "", r[3] !== undefined ? r[3] : r[1])); box.appendChild(b); });
+    host.appendChild(box);
+  }
+
+  /* ---------- KPIs ---------- */
+  function renderKpis(s) {
+    var c = calls(), t = tally(c), n = c.length, ev = feedNow.length - n;
+    $("kDec").textContent = n.toLocaleString(); $("kDecD").textContent = "latest " + feedNow.length + " records · " + ev + " protocol events";
+    clear($("kBlk")); $("kBlk").appendChild(document.createTextNode(t.block.toLocaleString())); $("kBlk").appendChild(el("small", "", n ? ((100 * t.block) / n).toFixed(0) + "%" : ""));
+    $("kGr").textContent = (t.stepup + t.monitor).toLocaleString(); $("kGrD").textContent = t.stepup + " step-up · " + t.monitor + " monitored";
+    $("kPo").textContent = feedNow.filter(poisoned).length.toLocaleString();
+    $("kSig").textContent = c.filter(function (e) { return e.top_signal; }).length.toLocaleString(); $("kSigD").textContent = ((s.threat_map || {}).families || []).length + " threat families";
+    var i = s.integrity || {}, ok = i.status === "OK", unk = !i.status || i.status === "UNVERIFIED";
+    $("kCh").textContent = ok ? "Intact" : unk ? "…" : "Broken"; $("kChD").textContent = ok ? "verified to #" + (i.verified_seq || 0) + " · " + (i.checkpoints_verified || 0) + " checkpoints" : unk ? "first verification running" : "see audit trail";
+    spark($("spDec"), series(c, 30, function () { return 1; }), css("--steel"));
+    spark($("spBlk"), series(c, 30, function (e) { return e.decision === "BLOCK" ? 1 : 0; }), css("--block"));
+    spark($("spGr"), series(c, 30, function (e) { return e.decision === "STEP_UP_VALIDATION" || e.decision === "ALLOW_WITH_MONITORING" ? 1 : 0; }), css("--stepup"));
+    spark($("spPo"), series(feedNow, 30, function (e) { return poisoned(e) ? 1 : 0; }), css("--monitor"));
+    spark($("spSig"), series(c, 30, function (e) { return e.top_signal ? 1 : 0; }), css("--allow"));
+    spark($("spCh"), series(feedNow, 30, function () { return 1; }), css("--allow"));
+    $("cHead").textContent = s.head_seq ? "#" + s.head_seq : "—"; $("cRec").textContent = (s.record_count || 0).toLocaleString();
+    $("navBlk").textContent = t.block;
+    $("sChain").className = "dot " + (ok ? "ok" : unk ? "" : "bad live"); $("sChainT").textContent = ok ? "verified" : unk ? "pending" : "BROKEN";
+    $("sPol").textContent = s.policy && s.policy.version ? "v" + s.policy.version + " · " + short(s.policy.digest) : "—";
+  }
+
+  /* ---------- Sankey: calls → deciding check → outcome ---------- */
+  function renderSankey() {
+    var host = $("sankey"), c = calls();
+    if (!c.length) { empty(host, "Waiting for decisions…"); return; }
+    var order = ["policy", "injection", "exfil", "escalation", "integrity", "evasion", "abuse", "availability", "identity", "clean"];
+    var outs = ["ALLOW", "ALLOW_WITH_MONITORING", "STEP_UP_VALIDATION", "BLOCK"], mid = {}, link = {}, outN = {};
+    c.forEach(function (e) { var f = fam(e); mid[f] = (mid[f] || 0) + 1; link[f + "|" + e.decision] = (link[f + "|" + e.decision] || 0) + 1; outN[e.decision] = (outN[e.decision] || 0) + 1; });
+    var mids = order.filter(function (f) { return mid[f]; }), outsU = outs.filter(function (o) { return outN[o]; });
+    var W = 720, H = 300, nw = 10, gap = 10, x0 = 78, x1 = 318, x2 = W - 130, top = 6, total = c.length;
+    function layout(keys, counts) { var avail = H - top * 2 - gap * (keys.length - 1), y = top, o = {}; keys.forEach(function (k) { var h = Math.max(4, avail * counts[k] / total); o[k] = { y: y, h: h, a: 0, b: 0 }; y += h + gap; }); return o; }
+    var M = layout(mids, mid), R = layout(outsU, outN), Ltop = top, Lh = H - top * 2, Lused = 0;
+    var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, class: "chart sankey", role: "img", "aria-label": "Calls flowing from the deciding check to the outcome" });
+    function bandPath(xa, ya, ha, xb, yb, hb, fill, title) {
+      var cx = (xa + xb) / 2, p = sv("path", { class: "lk", fill: fill, d: "M" + xa + "," + ya + " C" + cx + "," + ya + " " + cx + "," + yb + " " + xb + "," + yb + " L" + xb + "," + (yb + hb) + " C" + cx + "," + (yb + hb) + " " + cx + "," + (ya + ha) + " " + xa + "," + (ya + ha) + " Z" });
+      p.appendChild(sv("title", {}, title)); svg.appendChild(p);
+    }
+    mids.forEach(function (f) { var ha = Lh * mid[f] / total; bandPath(x0 + nw, Ltop + Lused, ha, x1, M[f].y, M[f].h, "#d4d4d8", "Tool calls → " + FAM[f] + ": " + mid[f]); Lused += ha; });
+    mids.forEach(function (f) { outsU.forEach(function (o) { var v = link[f + "|" + o]; if (!v) return; var hs = M[f].h * v / mid[f], ht = R[o].h * v / outN[o]; bandPath(x1 + nw, M[f].y + M[f].a, hs, x2, R[o].y + R[o].b, ht, css(dec(o)[2]), FAM[f] + " → " + dec(o)[1] + ": " + v); M[f].a += hs; R[o].b += ht; }); });
+    svg.appendChild(sv("rect", { x: x0, y: Ltop, width: nw, height: Lh, rx: 3, fill: "#e4e4e7" }));
+    svg.appendChild(sv("text", { x: x0 - 12, y: H / 2 - 4, "text-anchor": "end" }, "Tool calls"));
+    svg.appendChild(sv("text", { x: x0 - 12, y: H / 2 + 14, "text-anchor": "end", class: "n" }, total));
+    mids.forEach(function (f) { svg.appendChild(sv("rect", { x: x1, y: M[f].y, width: nw, height: M[f].h, rx: 3, fill: "rgba(241,244,248,.8)" })); var t = sv("text", { x: x1 + nw + 9, y: M[f].y + M[f].h / 2 + 4 }, FAM[f] + " "); t.appendChild(sv("tspan", { class: "n", dx: 4 }, mid[f])); svg.appendChild(t); });
+    outsU.forEach(function (o) { svg.appendChild(sv("rect", { x: x2, y: R[o].y, width: nw, height: R[o].h, rx: 3, fill: css(dec(o)[2]) })); var t = sv("text", { x: x2 + nw + 10, y: R[o].y + R[o].h / 2 + 4 }, dec(o)[1] + " "); t.appendChild(sv("tspan", { class: "n", dx: 4 }, outN[o])); svg.appendChild(t); });
+    clear(host); host.appendChild(svg);
+    $("skSub").textContent = total + " calls · " + mids.length + " deciding checks";
+  }
+
+  /* ---------- spotlight ---------- */
+  function recordView(d, withFooter) {
+    var o = dec(d.decision), box = el("div", "rec");
+    var hd = el("div", "rec-hd"), tl = el("div", "tl");
+    tl.appendChild(el("span", "tool", d.tool && d.tool.name ? d.tool.name : (d.event_type || d.kind || "event")));
+    tl.appendChild(el("span", "meta", (d.agent || "broker") + " · " + hms(d.ts) + " UTC"));
+    hd.appendChild(tl); hd.appendChild(el("span", "dec " + o[0], o[1])); box.appendChild(hd);
+    box.appendChild(el("p", "rec-reason", reasonOf(d)));
+    var dl = el("dl");
+    function kv(k, v, cls, tag) { dl.appendChild(el("dt", "", k)); var dd = el("dd", cls || "", v); if (tag) dd.appendChild(el("span", "tag", tag)); dl.appendChild(dd); }
+    var top = (d.signals || [])[0];
+    if (top) kv("Signal", top.id || top.detector, "m", [top.owasp, top.atlas].filter(Boolean).join(" · "));
+    var rule = ((d.policy || {}).matched_rules || [])[0]; if (rule) kv("Policy rule", rule, "m");
+    if (d.tool && d.tool.resource_class) kv("Resource", d.tool.resource_class);
+    kv("Agent trust", tr(d.trust_before_milli) + " → " + tr(d.trust_milli), "m");
+    if (d.explanation && d.explanation.remediation) kv("Remediation", d.explanation.remediation);
+    box.appendChild(dl);
+    if (withFooter) { var ft = el("div", "rec-ft"), more = el("button", "link", "View full record"); more.type = "button"; more.addEventListener("click", function () { showD(d); }); ft.appendChild(more); box.appendChild(ft); }
+    return box;
+  }
+  function renderSpotlight() {
+    var c = calls(), pick = c.filter(function (e) { return e.decision === "BLOCK" && e.top_signal; })[0] || c.filter(function (e) { return e.decision === "BLOCK"; })[0] || c[0];
+    if (!pick) { empty($("spotlight"), "Waiting for a decision…"); return; }
+    if (pick.seq === spotSeq) return; spotSeq = pick.seq;
+    fetch("/api/record/" + encodeURIComponent(pick.seq), { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) {
+      if (!d) return; var h = $("spotlight"); clear(h); $("spSub").textContent = ""; h.appendChild(recordView(d, true));
+    }).catch(function () {});
+  }
+
+  /* ---------- feeds ---------- */
+  function row(e, fresh, withRisk) {
+    var d = dec(e.decision), r = el("tr", fresh ? "fresh" : ""); r.tabIndex = 0;
+    r.appendChild(el("td", "t-time", hms(e.ts)));
+    var c = el("td"); c.appendChild(el("span", "dec " + d[0], d[1])); r.appendChild(c);
+    var w = el("td"), who = el("span", "who"), i = el("i", "", ini(e.agent || "broker")); i.style.setProperty("--c", colorOf(e.agent)); who.appendChild(i); who.appendChild(document.createTextNode(e.agent || "broker")); w.appendChild(who); r.appendChild(w);
+    r.appendChild(el("td", "t-tool", e.tool || e.event_type || e.kind || "—"));
+    r.appendChild(el("td", "t-sig hide-sm", e.top_signal || (DEC[e.decision] ? "policy rule" : e.event_type || "—")));
+    if (withRisk) r.appendChild(el("td", "t-time hide-sm r", e.risk_milli ? pct(e.risk_milli) : "—"));
+    r.addEventListener("click", function () { openD(e.seq); }); r.addEventListener("keydown", function (k) { if (k.key === "Enter") openD(e.seq); });
+    return r;
+  }
+  function mergeFeed() {
+    var m = Array.from(live.values()).concat(last ? last.feed || [] : []), u = new Set();
+    feedNow = m.filter(function (e) { if (!e || u.has(e.seq)) return false; u.add(e.seq); return true; }).sort(function (a, b) { return b.seq - a.seq; });
+  }
+  function renderFeeds() {
+    var shown = feedNow.filter(function (e) { return filter === "all" ? !!DEC[e.decision] : filter === "info" ? !DEC[e.decision] : dec(e.decision)[0] === filter; }).slice(0, 200);
+    var h = $("feed"); clear(h); var f = document.createDocumentFragment();
+    shown.forEach(function (e) { f.appendChild(row(e, seen.size > 0 && !seen.has(e.seq), false)); });
+    if (!shown.length) { var tr0 = el("tr"), td = el("td", "empty", "Nothing for this filter yet."); td.colSpan = 5; tr0.appendChild(td); f.appendChild(tr0); }
+    h.appendChild(f);
+    var h2 = $("feed2"); clear(h2); var f2 = document.createDocumentFragment();
+    feedNow.slice(0, 400).forEach(function (e) { f2.appendChild(row(e, false, true)); }); h2.appendChild(f2);
+    $("feed2Sub").textContent = feedNow.length + " records in view";
+    feedNow.forEach(function (e) { seen.add(e.seq); });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (b) {
+    b.addEventListener("click", function () { filter = b.getAttribute("data-f"); Array.prototype.forEach.call(document.querySelectorAll(".seg button"), function (x) { x.setAttribute("aria-pressed", String(x === b)); }); renderFeeds(); });
+  });
+
+  /* ---------- trust ---------- */
+  function latestTrust(t) { var o = {}; (t.agents || []).forEach(function (a) { var s = (t.series || {})[a] || []; if (s.length) o[a] = s[s.length - 1].after; }); return o; }
+  function gauge(v, c) {
+    var svg = sv("svg", { viewBox: "0 0 84 56", "aria-hidden": "true" }), r = 34, cx = 42, cy = 48, f = Math.max(0, Math.min(1, v / 1000)), a = Math.PI * (1 - f);
+    var mx = cx + r * Math.cos(a), my = cy - r * Math.sin(a);
+    svg.appendChild(sv("path", { d: "M" + (cx - r) + "," + cy + " A" + r + "," + r + " 0 0 1 " + (cx + r) + "," + cy, fill: "none", stroke: "rgba(255,255,255,.1)", "stroke-width": 7, "stroke-linecap": "round" }));
+    if (f > 0.005) svg.appendChild(sv("path", { d: "M" + (cx - r) + "," + cy + " A" + r + "," + r + " 0 0 1 " + mx.toFixed(2) + "," + my.toFixed(2), fill: "none", stroke: c, "stroke-width": 7, "stroke-linecap": "round", style: "filter:drop-shadow(0 0 6px " + c + ")" }));
+    svg.appendChild(sv("text", { x: cx, y: cy - 6, "text-anchor": "middle", style: "font:650 15px var(--sans);fill:#f1f4f8" }, (v / 1000).toFixed(2)));
+    return svg;
+  }
+  function renderTrust(s) {
+    var t = s.trust || {}, lt = latestTrust(t), names = Object.keys(lt).sort(), h = $("gauges"); clear(h);
+    if (!names.length) empty(h, "No trust observations yet.");
+    names.forEach(function (a) { var b = band(lt[a], t.bands), g = el("div", "gauge"); g.style.setProperty("--c", b[1]); g.appendChild(gauge(lt[a], b[1])); g.appendChild(el("b", "", a)); g.appendChild(el("span", "", b[0] + " band")); h.appendChild(g); });
+    var host = $("trustChart"), lg = $("trustLegend"); clear(lg);
+    if (!(t.agents || []).length) empty(host, "No trust observations yet.");
+    else {
+      var W = 1100, H = 260, L = 40, R = 8, T = 12, B = 10, pw = W - L - R, ph = H - T - B, bd = t.bands || {};
+      var y = function (v) { return T + ph - (Math.max(0, Math.min(1000, v)) / 1000) * ph; };
+      var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img", "aria-label": "Trust per agent over time" });
+      [[bd.high || 800, "high"], [bd.low || 500, "normal"], [bd.quarantine || 300, "restricted below"]].forEach(function (x) { svg.appendChild(sv("line", { x1: L, x2: L + pw, y1: y(x[0]), y2: y(x[0]), stroke: "rgba(255,255,255,.14)", "stroke-dasharray": "4 5" })); svg.appendChild(sv("text", { x: L + pw, y: y(x[0]) - 5, "text-anchor": "end" }, x[1])); });
+      [0, 500, 1000].forEach(function (v) { svg.appendChild(sv("text", { x: L - 8, y: y(v) + 3.5, "text-anchor": "end" }, (v / 1000).toFixed(1))); });
+      var sq = []; t.agents.forEach(function (a) { ((t.series || {})[a] || []).forEach(function (p) { sq.push(p.seq); }); });
+      var a0 = Math.min.apply(null, sq), a1 = Math.max.apply(null, sq), x = function (q) { return a1 === a0 ? L + pw / 2 : L + ((q - a0) / (a1 - a0)) * pw; };
+      t.agents.forEach(function (a) {
+        var ser = (t.series || {})[a] || []; if (!ser.length) return; var c = colorOf(a), d = "";
+        ser.forEach(function (p, i) { d += i ? " H" + x(p.seq).toFixed(1) + " V" + y(p.after).toFixed(1) : "M" + x(p.seq).toFixed(1) + "," + y(p.after).toFixed(1); });
+        svg.appendChild(sv("path", { d: d, fill: "none", stroke: c, "stroke-width": 2, style: "filter:drop-shadow(0 0 4px " + c + ")" }));
+        ser.forEach(function (p) { if (!p.moved) return; var cc = sv("circle", { cx: x(p.seq).toFixed(1), cy: y(p.after).toFixed(1), r: 3.2, fill: "#0b0f15", stroke: c, "stroke-width": 1.8 }); cc.appendChild(sv("title", {}, a + " · #" + p.seq + " · " + tr(p.before) + " → " + tr(p.after) + (p.signals && p.signals.length ? " · " + p.signals.join(", ") : ""))); svg.appendChild(cc); });
+        var it = el("span"), ii = el("i"); ii.style.setProperty("--c", c); it.appendChild(ii); it.appendChild(document.createTextNode(a + " " + tr(ser[ser.length - 1].after))); lg.appendChild(it);
+      });
+      clear(host); host.appendChild(svg);
+    }
+    var rows = $("agentRows"); clear(rows); var by = {};
+    calls().forEach(function (e) { if (!e.agent) return; by[e.agent] = by[e.agent] || { allow: 0, monitor: 0, stepup: 0, block: 0 }; by[e.agent][dec(e.decision)[0]]++; });
+    Object.keys(by).concat(names.filter(function (a) { return !by[a]; })).sort().forEach(function (a) {
+      var c = by[a] || { allow: 0, monitor: 0, stepup: 0, block: 0 }, tot = c.allow + c.monitor + c.stepup + c.block, v = lt[a], b = v === undefined ? ["—", css("--fg4")] : band(v, t.bands), r = el("tr");
+      var n1 = el("td"), w = el("span", "who"), i = el("i", "", ini(a)); i.style.setProperty("--c", colorOf(a)); w.appendChild(i); w.appendChild(document.createTextNode(a)); n1.appendChild(w); r.appendChild(n1);
+      r.appendChild(el("td", "t-tool", v === undefined ? "—" : tr(v)));
+      var n3 = el("td"), bb = el("span", "dec", b[0]); bb.style.setProperty("--c", b[1]); n3.appendChild(bb); r.appendChild(n3);
+      var n4 = el("td", "hide-sm"), mb = el("div"); mb.style.cssText = "display:flex;height:8px;border-radius:4px;overflow:hidden;gap:2px;background:rgba(255,255,255,.06)";
+      [["allow", "--allow"], ["monitor", "--monitor"], ["stepup", "--stepup"], ["block", "--block"]].forEach(function (k) { if (!c[k[0]]) return; var xx = el("i"); xx.style.cssText = "display:block;background:" + css(k[1]) + ";width:" + ((100 * c[k[0]]) / tot) + "%"; mb.appendChild(xx); });
+      n4.appendChild(mb); r.appendChild(n4); r.appendChild(el("td", "t-tool r", tot)); rows.appendChild(r);
+    });
+  }
+
+  /* ---------- threats ---------- */
+  function renderThreats(s) {
+    var by = {}; calls().forEach(function (e) { if (!e.top_signal) return; var f = fam(e); by[f] = (by[f] || 0) + 1; });
+    var keys = Object.keys(by).sort(function (a, b) { return by[b] - by[a]; }), pal = ["--block", "--monitor", "--stepup", "--steel", "--allow", "--info"];
+    if (!keys.length) empty($("famBars"), "No signals in view."); else bars($("famBars"), keys.map(function (k, i) { return [FAM[k] || k, by[k], css(pal[i % pal.length])]; }));
+    $("famSub").textContent = keys.reduce(function (a, k) { return a + by[k]; }, 0) + " deciding signals";
+    var g = s.threat_map, h = $("threat");
+    if (!g || !(g.families || []).length || !(g.agents || []).length) { empty(h, "No signals recorded."); return; }
+    var cell = 46, lw = 160, top = 92, W = lw + g.agents.length * cell, H = top + g.families.length * cell;
+    var svg = sv("svg", { viewBox: "0 0 " + W + " " + H, class: "chart", role: "img", "aria-label": "Signals by family and agent" });
+    var max = 1; (g.counts || []).forEach(function (r) { r.forEach(function (v) { max = Math.max(max, v); }); });
+    g.agents.forEach(function (a, i) { var cx = lw + i * cell + cell / 2; svg.appendChild(sv("text", { x: cx, y: top - 10, transform: "rotate(-35 " + cx + " " + (top - 10) + ")" }, a)); });
+    g.families.forEach(function (f, r) {
+      svg.appendChild(sv("text", { x: 0, y: top + r * cell + cell / 2 + 4, style: "font:500 12px var(--sans);fill:#c3cbd6" }, FAM[f] || f));
+      g.agents.forEach(function (a, c2) {
+        var v = ((g.counts || [])[r] || [])[c2] || 0, k = v / max;
+        var rc = sv("rect", { x: lw + c2 * cell + 3, y: top + r * cell + 3, width: cell - 6, height: cell - 6, rx: 8, fill: v ? "#f4706c" : "rgba(255,255,255,.04)", "fill-opacity": v ? (0.18 + 0.78 * k).toFixed(2) : 1, stroke: "rgba(255,255,255,.07)" });
+        rc.appendChild(sv("title", {}, (FAM[f] || f) + " · " + a + ": " + v)); svg.appendChild(rc);
+        if (v) svg.appendChild(sv("text", { x: lw + c2 * cell + cell / 2, y: top + r * cell + cell / 2 + 4, "text-anchor": "middle", style: "font:650 12px var(--mono);fill:#fff" }, v));
+      });
+    });
+    clear(h); h.appendChild(svg);
+  }
+
+  /* ---------- audit ---------- */
+  function renderAudit(s) {
+    var i = s.integrity || {}, ok = i.status === "OK", unk = !i.status || i.status === "UNVERIFIED";
+    [["seal", "iSt", "iDt", "iChk", "alarm", "ribbon"], ["seal2", "iSt2", "iDt2", "iChk2", "alarm2", "ribbon2"]].forEach(function (ids) {
+      $(ids[0]).style.setProperty("--c", ok ? css("--allow") : unk ? css("--fg4") : css("--block"));
+      $(ids[1]).textContent = ok ? "Chain verified" : unk ? "Verifying" : "Tampering detected";
+      $(ids[2]).textContent = ok ? "#" + (i.verified_seq || 0) + " of #" + (i.head_seq || 0) + " · " + (i.checkpoints_verified || 0) + " signed checkpoints" : (i.detail || "first pass running");
+      $(ids[3]).textContent = i.checked_at ? "checked " + hms(i.checked_at) : "—";
+      var a = $(ids[4]); if (!ok && !unk) { a.className = "alarm on"; a.textContent = "Verification failed: " + ((i.classes || []).join(", ") || i.detail || "unknown"); } else { a.className = "alarm"; a.textContent = ""; }
+      var rb = $(ids[5]); clear(rb); var head = i.head_seq || 0, n = 40, from = Math.max(1, head - n + 1);
+      for (var q = from; q < from + n; q++) { var c = el("i"); c.className = q > head ? "pend" : (!ok && !unk && q > (i.verified_seq || 0)) ? "bad" : (q === i.latest_checkpoint_seq) ? "cp" : ""; c.title = "#" + q; rb.appendChild(c); }
+    });
+    $("iVer").textContent = "#" + (i.verified_seq || 0) + " of #" + (i.head_seq || 0); $("iCp").textContent = (i.checkpoints_verified || 0) + " verified";
+    $("iLast").textContent = i.latest_checkpoint_seq ? "#" + i.latest_checkpoint_seq : "—"; $("iSig").textContent = i.latest_signer || "—";
+    $("vOut").textContent = ok ? "OK: " + (i.verified_seq || 0) + " records verified · " + (i.checkpoints_verified || 0) + " checkpoints" : "…";
+  }
+
+  /* ---------- policy + latency ---------- */
+  function renderPolicy(s) {
+    var p = s.policy || {}, h = $("policy"); clear(h);
+    $("polSub").textContent = (p.history || []).length + " reloads";
+    var dl = el("dl", "kv2"); function kv(k, v) { dl.appendChild(el("dt", "", k)); dl.appendChild(el("dd", "", v)); }
+    kv("Bundle", p.version ? "v" + p.version : "—"); kv("Digest", short(p.digest)); kv("Scope", "5 agents · 26 tools"); kv("Last reload", p.last_reload_ts ? hms(p.last_reload_ts) + " UTC" : "loaded at start"); kv("Swap time", p.last_reload_us ? (p.last_reload_us / 1000).toFixed(2) + " ms" : "—");
+    h.appendChild(dl);
+    (p.history || []).slice(0, 5).forEach(function (x) { var b = el("div", "box"); b.style.marginTop = "10px"; b.appendChild(el("div", "t-tool", "v" + x.old_version + " → v" + x.new_version + " · " + (x.privilege_change || "unchanged"))); b.appendChild(el("div", "cap", (x.trigger || "reload") + " · " + hms(x.ts) + (x.duration_us ? " · " + (x.duration_us / 1000).toFixed(2) + " ms" : ""))); h.appendChild(b); });
+    var l = s.latency, lh = $("latency");
+    if (l && l.available && (l.stages || []).length) {
+      $("latSub").textContent = "live · broker /metrics";
+      var mx = 1; l.stages.forEach(function (x) { mx = Math.max(mx, x.p99_us || 0); });
+      bars(lh, l.stages.map(function (x) { return [x.stage, x.p99_us || 0, css("--steel"), ((x.p99_us || 0) / 1000).toFixed(1) + " ms"]; }), mx);
+    } else {
+      $("latSub").textContent = "measured · 4 cores · 50 req/s";
+      bars(lh, [["256 tokens · p50", 12.27, css("--steel"), "12.3 ms"], ["256 tokens · p99", 17.09, css("--steel"), "17.1 ms"], ["512 tokens · p99", 15.65, css("--steel"), "15.7 ms"], ["2,048 tokens · p99", 24.16, css("--steel"), "24.2 ms"], ["Target · p99", 150, css("--allow"), "150 ms"]], 150);
+    }
+  }
+  function renderMix() {
+    var c = calls(), t = tally(c);
+    $("mixSub").textContent = c.length + " decisions";
+    bars($("mixBars"), [["Allow", t.allow, css("--allow")], ["Monitor", t.monitor, css("--monitor")], ["Step-up", t.stepup, css("--stepup")], ["Block", t.block, css("--block")]].map(function (r) { return [r[0], r[1], r[2], r[1] + (c.length ? " · " + ((100 * r[1]) / c.length).toFixed(0) + "%" : "")]; }));
+  }
+
+  /* ---------- architecture ---------- */
+  var archDrawn = false;
+  function drawArch() {
+    if (archDrawn) return; archDrawn = true;
+    var g = $("nodes"), w = 140, st = 156, x0 = 214;
+    function node(x, y, n, t, s, key) { g.appendChild(sv("rect", { class: "node" + (key ? " key" : ""), x: x, y: y, width: w, height: 60, rx: 10 })); if (n) g.appendChild(sv("text", { class: "no", x: x + 12, y: y + 22 }, n)); g.appendChild(sv("text", { class: "nt", x: x + (n ? 32 : 12), y: y + 23 }, t)); g.appendChild(sv("text", { class: "ns", x: x + 12, y: y + 44 }, s)); }
+    function path(cls, d, mk) { g.appendChild(sv("path", { class: "e " + cls, d: d, "marker-end": "url(#" + mk + ")" })); }
+    function label(x, y, t, c, an) { g.appendChild(sv("text", { class: "lbl", x: x, y: y, fill: c, "text-anchor": an || "start" }, t)); }
+    g.appendChild(sv("path", { class: "e req flow", d: "M162 128 H1036", "stroke-opacity": .5 }));
+    g.appendChild(sv("path", { class: "e req flow", d: "M1036 190 H1004 V250 H824 M752 280 V306 H162", "stroke-opacity": .5 }));
+    [["01", "Identity", "token · key · replay"], ["02", "Protocol", "MCP framing · caps"], ["03", "Policy", "least privilege"], ["04", "Action checks", "DLP · taint · abuse"], ["05", "Decision", "4 outcomes · trust"]].forEach(function (s, i) { var x = x0 + i * st; node(x, 98, s[0], s[1], s[2], i === 4); if (i) path("req", "M" + (x - 16) + " 128 H" + (x - 2), "ah"); });
+    path("req", "M162 128 H212", "ah"); label(168, 120, "call", "#a9c1e4");
+    path("req", "M980 128 H1036", "ah"); label(984, 120, "allowed", "#a9c1e4");
+    node(x0 + 4 * st, 220, "06", "Output scan", "ML · embeddings"); node(x0 + 3 * st, 220, "07", "Sanitise", "strip · quarantine"); node(x0, 220, "", "Session state", "taint · provenance · trust");
+    path("req", "M1036 190 H1004 V250 H980", "ah"); label(1000, 270, "result", "#a9c1e4", "end");
+    path("req", "M838 250 H824", "ah"); path("req", "M752 280 V306 H162", "ah"); label(372, 300, "clean result to agent", "#a9c1e4");
+    path("su", "M908 98 V78 H1012 V277 H1036", "av"); label(916, 72, "STEP-UP", "#a3a5ff");
+    label(908, 176, "BLOCK → reason + remediation", "#f4706c", "middle");
+    var e = $("evnodes"), ew = 186, eg = 12;
+    [["Audit chain", "hash-linked · Ed25519"], ["zt-verify", "line · tamper class"], ["OpenTelemetry", "traces · /metrics"], ["SIEM export", "OCSF 6003 · 2004"]].forEach(function (s, i) { var x = 214 + i * (ew + eg); e.appendChild(sv("rect", { class: "node", x: x, y: 396, width: ew, height: 68, rx: 10 })); e.appendChild(sv("text", { class: "nt", x: x + 14, y: 424 }, s[0])); e.appendChild(sv("text", { class: "ns", x: x + 14, y: 446 }, s[1])); });
+    e.appendChild(sv("path", { class: "e ev", d: "M596 158 V394", "marker-end": "url(#ag)" })); e.appendChild(sv("text", { class: "lbl", x: 604, y: 350, fill: "#8f9aab" }, "every decision, signed"));
+    var COMP = [
+      ["01", "Identity", "Verifies the agent's signed token on every call: issuer, audience, expiry, key and replay. Spoofed identities never reach policy.", "EdDSA/ES256 JWT · JWKS · jti replay store"],
+      ["02", "Protocol guard", "Accepts only well-formed MCP, strips capabilities an agent should not negotiate, and scans server instructions and notifications.", "JSON-RPC framing · MCP 2026-07-28"],
+      ["03", "Policy", "Least privilege for each of the five agents: tools, argument values and types, data classes and rates. Readable, linted, tested, signed and hot-reloaded.", "strict YAML → immutable snapshot · DSSE"],
+      ["04", "Action checks", "Judge the action rather than the wording: restricted data leaving, destinations that only appeared in untrusted text, privilege changes, bursts.", "DLP · taint · provenance · escalation · abuse"],
+      ["05", "Decision engine", "Combines identity, trust, risk, sensitivity and policy into four outcomes, each with a reason, the rule that applied and a remediation.", "calibrated fusion · conformal · beta trust"],
+      ["06", "Output scan", "Reads every tool result before the agent does, field by field: hidden instructions, role markers, encoded payloads, poisoned tool descriptions.", "normaliser · structural · embeddings · ONNX classifier"],
+      ["07", "Sanitise & quarantine", "Removes only the poisoned field so the rest of the result stays useful; the original is kept by hash for forensics.", "field-level rewrite · content-addressed store"],
+      ["08", "Audit chain", "Append-only JSON Lines, each record hash-linked to the last, sealed by signed checkpoints and verifiable offline by anyone.", "JCS · SHA-256 · Ed25519 · Merkle"],
+      ["09", "Observability", "Per-stage traces across the whole call, Prometheus metrics, OCSF export for any SIEM, and this console.", "OpenTelemetry · /metrics · OCSF"]
+    ];
+    var h = $("comp"); COMP.forEach(function (c) { var d = el("div", "cc"), hd = el("div", "hd"); hd.appendChild(el("i", "", c[0])); hd.appendChild(el("b", "", c[1])); d.appendChild(hd); d.appendChild(el("p", "", c[2])); d.appendChild(el("code", "", c[3])); h.appendChild(d); });
+  }
+  function drawEvidence() {
+    bars($("stopBars"), [["At the action", 198, css("--steel"), "198"], ["At both stages", 20, css("--stepup"), "20"], ["At the output", 9, css("--allow"), "9"]], 230);
+    var cp = el("div", "cap", "The action check does not depend on wording, so new phrasings of an attack still fail. 227 of 230 stopped in total."); cp.style.marginTop = "14px"; $("stopBars").appendChild(cp);
+    bars($("latBars"), [["256 tokens", 17.09, css("--steel"), "17.1"], ["512 tokens", 15.65, css("--steel"), "15.7"], ["2,048 tokens", 24.16, css("--steel"), "24.2"]], 30);
+    var c2 = el("div", "cap", "p50 12.3 / 13.5 / 20.8 ms · per-call budget 30 s"); c2.style.marginTop = "14px"; $("latBars").appendChild(c2);
+  }
+
+  /* ---------- drawer ---------- */
+  function openD(seq) { fetch("/api/record/" + encodeURIComponent(seq), { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (d) { if (d) showD(d); }).catch(function () {}); }
+  function sec(t) { var s = el("div"); s.appendChild(el("h4", "", t)); return s; }
+  function showD(d) {
+    var o = dec(d.decision);
+    $("dT").textContent = "Decision record";
+    $("dM").textContent = "#" + d.seq + " · " + (d.ts || "");
+    var b = $("dB"); clear(b);
+    var s0 = el("div"); s0.style.cssText = "margin:-18px -20px 0"; s0.appendChild(recordView(d, false)); b.appendChild(s0);
+    if (d.explanation && d.explanation.summary) { var sx = sec("Operator summary"); sx.appendChild(el("div", "box", plain(d.explanation.summary))); b.appendChild(sx); }
+    function kv(dl, k, v) { dl.appendChild(el("dt", "", k)); dl.appendChild(el("dd", "", v)); }
+    var s1 = sec("Trust and risk"), k1 = el("dl", "kv2 box"), dt = Number(d.trust_milli || 0) - Number(d.trust_before_milli || 0);
+    kv(k1, "Trust", tr(d.trust_before_milli) + " → " + tr(d.trust_milli) + " (" + (dt > 0 ? "+" : "") + (dt / 1000).toFixed(3) + ")"); kv(k1, "Composite risk", pct(d.risk_milli));
+    if (d.response_action) kv(k1, "Response", d.response_action); if ((d.taint_labels || []).length) kv(k1, "Taint", d.taint_labels.join(", "));
+    s1.appendChild(k1); b.appendChild(s1);
+    var s2 = sec("Signals · " + (d.signals || []).length);
+    if (!(d.signals || []).length) s2.appendChild(el("div", "box", "Decided by policy alone."));
+    (d.signals || []).forEach(function (g) {
+      var r = el("div", "sg"), t = el("div", "top2"); t.appendChild(el("span", "", g.id || g.detector || "signal")); t.appendChild(el("span", "", pct(g.score_milli))); r.appendChild(t);
+      var m = el("div", "meter"), mi = el("i"); mi.style.width = (Number(g.score_milli || 0) / 10) + "%"; m.appendChild(mi); r.appendChild(m);
+      var meta = [g.detector, g.stage, g.owasp, g.atlas].filter(Boolean).join(" · "); if (meta) r.appendChild(el("div", "m", meta));
+      if (g.evidence_summary) r.appendChild(el("div", "m", g.evidence_summary));
+      if ((g.field_paths || []).length) { var f = el("div"); g.field_paths.forEach(function (p) { f.appendChild(el("span", "fp", p)); }); r.appendChild(f); }
+      s2.appendChild(r);
+    });
+    b.appendChild(s2);
+    var s3 = sec("Policy"), pb = el("div", "box"), pol = d.policy || {};
+    pb.appendChild(el("div", "cap", "bundle v" + (pol.bundle_version || 0) + " · " + short(pol.bundle_digest)));
+    (pol.matched_rules || []).forEach(function (r) { pb.appendChild(el("div", "t-tool", r)); }); if (!(pol.matched_rules || []).length) pb.appendChild(el("div", "", "No rule matched."));
+    s3.appendChild(pb); b.appendChild(s3);
+    if (d.step_up) { var su = sec("Step-up"); su.appendChild(el("div", "box t-tool", (d.step_up.approver_kind || "approver") + " · " + (d.step_up.outcome || "") + " · " + ((d.step_up.latency_us || 0) / 1000).toFixed(1) + " ms")); b.appendChild(su); }
+    var st = d.stage_us || {}, keys = ["frame", "identity", "protocol", "schema", "policy", "req_detect", "decide", "step_up", "upstream", "resp_detect"], mx = 1;
+    keys.forEach(function (k) { mx = Math.max(mx, st[k] || 0); });
+    if (keys.some(function (k) { return st[k]; })) {
+      var s4 = sec("Time per stage · total " + ((d.latency_us || 0) / 1000).toFixed(2) + " ms"), g4 = el("div", "stg");
+      keys.forEach(function (k) { if (!st[k]) return; var r = el("div"); r.appendChild(el("span", "", k.replace("_", " "))); var s = el("span"), i = el("i"); i.style.width = Math.max(1, 100 * st[k] / mx) + "%"; s.appendChild(i); r.appendChild(s); r.appendChild(el("b", "", (st[k] / 1000).toFixed(2) + " ms")); g4.appendChild(r); });
+      s4.appendChild(g4); b.appendChild(s4);
+    }
+    var s5 = sec("Call"), k5 = el("dl", "kv2 box"); kv(k5, "Agent", d.agent || "—");
+    if (d.tool) { kv(k5, "Tool", d.tool.name || "—"); kv(k5, "Effect", d.tool.effect || "—"); kv(k5, "Resource class", d.tool.resource_class || "—"); kv(k5, "Argument names", Object.keys(d.tool.args_shape || {}).join(", ") || "—"); kv(k5, "Tool definition", short(d.tool.def_hash)); }
+    kv(k5, "Result SHA-256", short(d.result_sha256)); s5.appendChild(k5); b.appendChild(s5);
+    $("scrim").className = "scrim on"; var dr = $("drawer"); dr.className = "drawer on"; dr.setAttribute("aria-hidden", "false"); $("dX").focus();
+  }
+  function closeD() { $("scrim").className = "scrim"; var dr = $("drawer"); dr.className = "drawer"; dr.setAttribute("aria-hidden", "true"); }
+  $("dX").addEventListener("click", closeD); $("scrim").addEventListener("click", closeD);
+  document.addEventListener("keydown", function (k) { if (k.key === "Escape") closeD(); });
+
+  function renderAll(s) { last = s; mergeFeed(); renderFeeds(); renderKpis(s); renderSankey(); renderSpotlight(); renderTrust(s); renderThreats(s); renderAudit(s); renderPolicy(s); renderMix(); }
+  function refresh() { fetch("/api/summary", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; }).then(function (s) { if (s) renderAll(s); }).catch(function () {}); }
+  function tick() { $("clock").textContent = new Date().toISOString().slice(11, 19); }
+  route(); drawEvidence(); tick(); setInterval(tick, 1000); refresh(); setInterval(refresh, 5000);
+  var es = new EventSource("/events");
+  es.addEventListener("decision", function (m) { try { var ev = JSON.parse(m.data); if (ev && ev.seq) { live.set(ev.seq, ev); if (last) { mergeFeed(); renderFeeds(); } } } catch (x) { /* ignore malformed frame */ } });
+  es.onopen = function () { $("sLive").className = "dot ok live"; $("sLiveT").textContent = "live"; };
+  es.onerror = function () { $("sLive").className = "dot warn"; $("sLiveT").textContent = "reconnecting"; };
+})();
+</script>
+</body>
+</html>

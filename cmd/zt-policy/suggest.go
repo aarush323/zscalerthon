@@ -363,11 +363,11 @@ func writeOutputs(res *suggestResult, o suggestOptions) error {
 		return refusef("report would contain audit signal text %q; refusing to write", leak)
 	}
 	if res.ProposedYAML != nil {
-		if err := os.WriteFile(o.OutPath, res.ProposedYAML, 0o644); err != nil {
+		if err := os.WriteFile(o.OutPath, res.ProposedYAML, 0o644); err != nil { // #nosec G306 -- proposed policy for human review, not secret
 			return err
 		}
 	}
-	return os.WriteFile(o.ReportPath, []byte(report), 0o644)
+	return os.WriteFile(o.ReportPath, []byte(report), 0o644) // #nosec G306 -- review report; refused above if it would carry audit signal text
 }
 
 func bundlesEqual(a, b *policy.Bundle) bool {

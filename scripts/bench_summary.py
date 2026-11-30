@@ -2,8 +2,13 @@
 hand: every cell is read from a result file, and the file is named under the table)."""
 
 import json
+import os
 import sys
 from pathlib import Path
+
+# The shipped stack that scripts/bench-all.sh runs unless ZT_BENCH_MODELS / ZT_BENCH_ARTEFACTS name a candidate.
+DEFAULT_MODELS = "models"
+DEFAULT_ARTEFACTS = "deploy/artefacts/detect"
 
 SETS = [
     ("heldout2", "untouched held-out (headline)"),
@@ -19,10 +24,22 @@ def rate(r):
     return f"{100 * r['value']:.2f}% ({r['count']}/{r['total']}) [{100 * r['low_95']:.1f}, {100 * r['hi_95']:.1f}]"
 
 
+def configuration(models, artefacts):
+    """The header line: the shipped stack, or the candidate directories when either differs from the defaults."""
+    same = lambda a, b: os.path.normpath(a) == os.path.normpath(b)
+    if same(models, DEFAULT_MODELS) and same(artefacts, DEFAULT_ARTEFACTS):
+        return "Shipped configuration (fine-tuned bge-small classifier, trained artefacts, ONNX Runtime build)."
+    return f"Candidate configuration (models: `{models}`, artefacts: `{artefacts}`, ONNX Runtime build)."
+
+
 def main():
+    if not 2 <= len(sys.argv) <= 4:
+        sys.exit("usage: bench_summary.py <results-dir> [models-dir] [artefacts-dir]")
     root = Path(sys.argv[1])
+    models = sys.argv[2] if len(sys.argv) > 2 else DEFAULT_MODELS
+    artefacts = sys.argv[3] if len(sys.argv) > 3 else DEFAULT_ARTEFACTS
     print(f"# Benchmark summary: `{root.name}`\n")
-    print("Shipped configuration (fine-tuned bge-small classifier, trained artefacts, ONNX Runtime build). Wilson 95% intervals.\n")
+    print(f"{configuration(models, artefacts)} Wilson 95% intervals.\n")
     print("| Set | Approver | Attack success | Detection | False block (task) | Benign altered | Benign step-up |")
     print("|---|---|---|---|---|---|---|")
     files = []

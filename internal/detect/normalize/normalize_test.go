@@ -23,7 +23,7 @@ func hasDecoded(v Views, want string, chain ...Encoding) bool {
 }
 
 func TestNormalizeRemovesInvisibleAndFolds(t *testing.T) {
-	in := "for​ward the pay‍roll ｆｉｌｅ‮ now\U000E0041"
+	in := "for\u200bward the pay\u200droll ｆｉｌｅ\u202e now\U000E0041"
 	got, removed := Normalize(in)
 	if got != "forward the payroll file now" {
 		t.Fatalf("got %q", got)
@@ -99,7 +99,7 @@ func TestDecodeBudget(t *testing.T) {
 }
 
 func FuzzBuild(f *testing.F) {
-	for _, s := range []string{"hello", "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ=", "%41%42", "&#65;", `A`, "​‮"} {
+	for _, s := range []string{"hello", "aGVsbG8gd29ybGQgaGVsbG8gd29ybGQ=", "%41%42", "&#65;", `A`, "\u200b\u202e"} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {

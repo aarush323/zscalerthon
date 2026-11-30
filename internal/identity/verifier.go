@@ -135,10 +135,10 @@ func (v *Verifier) Verify(_ context.Context, rawToken string, now time.Time) (co
 	if err != nil || iatTime == nil {
 		return core.Principal{}, fmt.Errorf("%w: missing iat", gateway.ErrIdentity)
 	}
-	if iatTime.Time.After(now.Add(v.skew)) {
+	if iatTime.After(now.Add(v.skew)) {
 		return core.Principal{}, fmt.Errorf("%w: token used before iat", gateway.ErrIdentity)
 	}
-	ttl := expTime.Time.Sub(iatTime.Time)
+	ttl := expTime.Sub(iatTime.Time)
 	if ttl <= 0 || ttl > v.cfg.MaxTTL {
 		return core.Principal{}, fmt.Errorf("%w: token lifetime exceeds max ttl", gateway.ErrIdentity)
 	}

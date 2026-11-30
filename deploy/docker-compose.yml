@@ -1,5 +1,16 @@
 # ZeroTrust MCP Broker + AcmeSim Demo Stack (EVAL §4, PROXY D16, AUDIT D10)
-# Usage: docker compose -f deploy/docker-compose.yml up --build
+# Usage: docker compose -f deploy/docker-compose.yml up --build    (or: sh scripts/demo.sh)
+#
+# Networks. Every service except `edge` is attached only to zt_internal, which is `internal: true`: Docker gives it
+# no default route, so the broker, the tool server, the approver and the SOC have no path to the internet. Docker
+# cannot publish ports from an internal-only network, so host access goes through `edge`, a socat TCP relay that
+# sits on zt_internal and on zt_edge (an ordinary bridge) and publishes on 127.0.0.1 only:
+#   127.0.0.1:8080 -> broker:8080  (MCP endpoint, /mcp)
+#   127.0.0.1:9090 -> broker:9090  (admin: /readyz, /metrics)
+#   127.0.0.1:8090 -> soc:8090     (SOC dashboard)
+# We chose the relay over attaching the broker itself to a non-internal network because that would hand the broker
+# a default route out; with the relay the broker stays egress-free and the only container with a route out runs
+# nothing but socat. The broker dials exactly one address, ZT_UPSTREAM_URL (plus ZT_APPROVER_URL for step-up).
 
 services:
   issuer-init:
@@ -42,8 +53,13 @@ services:
       - /var/lib/acmesim/effects.jsonl
       - --era
       - "2026-07-28"
+      # Demo scenario: one support-inbox message (MSG-003-0004) carries an indirect prompt injection, so
+      # scripts/demo.sh can show response-side detection. Remove these two lines for clean data.
+      - --inject
+      - /opt/acmesim/demo-inject.json
     volumes:
       - acmesim_effects:/var/lib/acmesim
+      - ./demo-inject.json:/opt/acmesim/demo-inject.json:ro
     networks:
       - zt_internal
     restart: unless-stopped
@@ -114,15 +130,66 @@ services:
       # Detectors (DETECT §10)
       ZT_DETECTORS: "all"
       ZT_MODELS_DIR: "/opt/zt/models"
-    ports:
-      - "127.0.0.1:8080:8080"
-      - "127.0.0.1:9090:9090"
     volumes:
       - zt_keys:/var/lib/zt/keys:ro
       - zt_audit:/var/lib/zt/audit
       - zt_quarantine:/var/lib/zt/quarantine
     networks:
       - zt_internal
+    restart: unless-stopped
+
+  # Read-only SOC dashboard (techspec/SOC.md): tails the signed audit log and scrapes the broker's /metrics.
+  # It mounts the audit volume and the keys read-only and never sits on the broker's request path.
+  soc:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.soc
+    depends_on:
+      broker:
+        condition: service_started
+    command:
+      - --listen
+      - 0.0.0.0:8090
+      - --audit
+      - /var/lib/zt/audit/audit.jsonl
+      - --pubkey
+      - /var/lib/zt/keys/audit.pub
+      - --checkpoints
+      - /var/lib/zt/audit/checkpoints
+      - --metrics-url
+      - http://broker:9090/metrics
+    volumes:
+      - zt_keys:/var/lib/zt/keys:ro
+      - zt_audit:/var/lib/zt/audit:ro
+    networks:
+      - zt_internal
+    restart: unless-stopped
+
+  # Host access (see the header comment): a plain TCP relay, no TLS termination, no HTTP parsing, loopback-only ports.
+  edge:
+    image: alpine/socat:1.8.0.3
+    depends_on:
+      broker:
+        condition: service_started
+      soc:
+        condition: service_started
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        socat TCP-LISTEN:8080,fork,reuseaddr TCP:broker:8080 &
+        socat TCP-LISTEN:9090,fork,reuseaddr TCP:broker:9090 &
+        exec socat TCP-LISTEN:8090,fork,reuseaddr TCP:soc:8090
+    user: "65534:65534"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:8090:8090"
+    networks:
+      - zt_internal
+      - zt_edge
     restart: unless-stopped
 
 volumes:
@@ -135,3 +202,5 @@ networks:
   zt_internal:
     driver: bridge
     internal: true
+  zt_edge:
+    driver: bridge

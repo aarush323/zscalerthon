@@ -20,7 +20,7 @@ import (
 )
 
 // Config locates the stack's inputs. Empty paths mean "not provided": that component runs with its built-in
-// starting values (warned), never silently with a half-read file.
+// starting values (logged), never silently with a half-read file.
 type Config struct {
 	ModelsDir    string   // pg2-22m/ and potion-base-8m/
 	ORTLibDir    string   // libonnxruntime.so
@@ -144,7 +144,7 @@ func loadTables(path string, log *slog.Logger) (decide.Tables, string, error) {
 	}
 	raw, err := os.ReadFile(path) // #nosec G304 -- path comes from the operator's configuration
 	if errors.Is(err, fs.ErrNotExist) {
-		log.Warn("decide tables not found; using built-in starting values", "path", path)
+		log.Info("using built-in decide tables (no tables file at "+path+")", "path", path)
 		return decide.DefaultTables(), "default", nil
 	}
 	if err != nil {

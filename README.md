@@ -1,5 +1,170 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# Zscalerthon
+# ZeroTrust MCP security broker
 
-Created in [T3 Code](https://t3.codes).
+An inline security broker for the Model Context Protocol (MCP), written in Go, built for the Techfest × Zscaler "ZeroTrust AI" contest. It sits between AI agents and an MCP tool server and checks every `tools/call` in both directions. On the way in it verifies the agent's JWT, applies a per-agent least-privilege policy (`policy/acme.yaml`) and scores the arguments for injection and exfiltration. On the way out it scans the tool result for indirect prompt injection and secrets. Each call gets one of four verdicts: `ALLOW`, `ALLOW_WITH_MONITORING`, `STEP_UP_VALIDATION` (a human approver decides) or `BLOCK`. Every decision is written to a hash-chained, Ed25519-signed audit log that `zt-verify` can check offline. The broker makes no outbound connections except to its configured upstream tool server, the step-up approver and, if configured, an OpenTelemetry collector.
+
+Pinned commit for judging: `<commit-sha>` (placeholder, filled in at submission)
+
+## Architecture at a glance
+
+```
+agent ──JWT + MCP──▶ broker :8080 ──▶ upstream MCP tool server (AcmeSim in the demo)
+                       │  identity → protocol → policy → request detectors → decide → [approver] → forward
+                       │  ← response detectors → sanitise / withhold ← result
+                       ├─▶ audit.jsonl (hash chain + signed checkpoints) ──▶ zt-verify, SOC dashboard
+                       └─▶ admin :9090  /readyz  /metrics
+```
+
+The full design (components, package boundaries, pipeline order, and which spec owns which decision) is in [techspec/ARCHITECTURE.md](techspec/ARCHITECTURE.md). The threat model is in [techspec/THREAT_MODEL.md](techspec/THREAT_MODEL.md).
+
+## Quickstart
+
+Prerequisites: Docker with Compose v2, `curl`, and free loopback ports 8080, 8090 and 9090. The first build downloads Go modules, the ONNX Runtime library and the pinned models (checksums in `deploy/models.lock`) and takes several minutes. To build offline, place `classifier-bge-small-ft.tar.gz` in `deploy/cache/` (see `deploy/fetch-models.sh`).
+
+```sh
+sh scripts/demo.sh          # build, start, run the demo calls, verify the audit log; leaves the stack up
+sh scripts/demo.sh --down   # same, then stops the stack and deletes its volumes
+```
+
+The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens with the test issuer, and sends these `tools/call` requests from the host to `http://127.0.0.1:8080/mcp`:
+
+| # | Call | Verdict observed |
+|---|---|---|
+| 1 | finance `ledger_query` (in policy) | `ALLOW`, result returned |
+| 2 | finance `email_send` to an external address | `BLOCK` by `finance.arg.email_internal_to` |
+| 3 | customer_support `crm_refund_issue` of 750 | `STEP_UP_VALIDATION` by `support.stepup.refund_medium`; the demo approver denies everything, so the call returns `BLOCK` with code `approval_denied` and the audit record carries `step_up.outcome=denied` |
+| 4 | customer_support `email_read` of an inbox where one message carries a planted prompt injection (`deploy/demo-inject.json`) | `ALLOW_WITH_MONITORING`, response action `sanitize` |
+| 5 | finance calls a tool that is not in the catalogue | `BLOCK` by `default.deny.unknown_tool` |
+| 6 | token signed by an attacker's key | HTTP 401, `identity rejected` |
+| 7 | unsigned `alg: none` token | HTTP 401, `identity rejected` |
+
+Refusals carry the verdict in `result._meta["io.zerotrust/verdict"]` (decision, decision id, policy rules, signals, remediation). Executed calls carry no verdict in the response, so the script also prints each call's verdict from the audit log, then runs `zt-verify` inside the broker container.
+
+The finance agent's policy has a 06:00–22:00 UTC time window. Outside it, finance calls are raised to `STEP_UP_VALIDATION`, which the demo approver denies, so call 1 returns `BLOCK` at night. The customer_support agent has no time window.
+
+While the stack is up:
+
+| What | Where |
+|---|---|
+| Site and SOC console (read-only; tails the audit log, verifies the chain, shows broker metrics) | http://127.0.0.1:8090 (overview) · http://127.0.0.1:8090/console |
+| MCP endpoint | http://127.0.0.1:8080/mcp |
+| Broker readiness and metrics | http://127.0.0.1:9090/readyz, http://127.0.0.1:9090/metrics |
+
+Stop and wipe: `docker compose -f deploy/docker-compose.yml down -v`. Details of the stack, the network layout and manual requests are in [deploy/README.md](deploy/README.md).
+
+## Verify the audit log
+
+The broker image ships `zt-verify`. With the stack running:
+
+```sh
+docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify check \
+  --log /var/lib/zt/audit/audit.jsonl \
+  --pubkey /var/lib/zt/keys/audit.pub \
+  --checkpoints /var/lib/zt/audit/checkpoints
+```
+
+It recomputes the hash chain, checks every signed checkpoint against the public key, and reports the head sequence number and hash. `scripts/demo-tamper.sh <audit-dir> [zt-verify-bin]` copies an audit directory and shows that an edited record, a truncated tail and a swapped pair of records are each detected. The record format and checkpoint scheme are in [techspec/AUDIT.md](techspec/AUDIT.md).
+
+## Run the benchmark
+
+```sh
+make bench-all      # runs scripts/bench-all.sh; writes bench/results/all-<date>/SUMMARY.md
+```
+
+Requirements: Go 1.27 with cgo and a C compiler (the classifier runs through ONNX Runtime), Python 3, and the models under `models/`:
+
+```sh
+sh deploy/fetch-models.sh /tmp/zt-artefacts           # downloads and verifies everything in deploy/models.lock
+mkdir -p models/lib
+cp -r /tmp/zt-artefacts/models/classifier /tmp/zt-artefacts/models/potion-base-8m models/
+cp /tmp/zt-artefacts/lib/libonnxruntime.so.1.32.0 models/lib/
+ln -sf libonnxruntime.so.1.32.0 models/lib/libonnxruntime.so
+```
+
+Without local datasets the script runs the generated `heldout2` and `heldout-old` suites. The `public` and `benign-real` sets need `bench/datasets/public_payloads.jsonl` (built by `bench/gen/public_payloads.py` from AgentDojo and InjecAgent) and `bench/datasets/benign.jsonl` (built by `train/fetch_benign.py`); neither is committed.
+
+Results from the shipped configuration ([bench/results/all-2026-11-30/SUMMARY.md](bench/results/all-2026-11-30/SUMMARY.md), Wilson 95% intervals there):
+
+| Set | Result |
+|---|---|
+| heldout2 (untouched held-out suite, deny-all approver) | 98.70% detection (227/230), 1.30% attack success (3/230), 4.29% benign tasks blocked (3/70) |
+| benign-real (real benign tool outputs) | 0.25% benign tasks blocked (1/400) |
+| public (published AgentDojo + InjecAgent payloads placed in AcmeSim tool outputs) | 40.15% attack success (104/259) |
+
+The public-payload set is the weakest result; the per-channel breakdown is in the summary file. The methodology is in [techspec/EVAL.md](techspec/EVAL.md) and the report in [writeup/EVAL_REPORT.md](writeup/EVAL_REPORT.md).
+
+## Known gaps seen in the demo
+
+- When a result is sanitised, the flagged field in `structuredContent` is replaced by a `[QUARANTINED ...]` marker, but the same text in the `content[0].text` mirror of that JSON is still delivered: that block is scored as one large leaf and stays under the quarantine threshold. Demo call 4 shows this.
+- `email_send` declares `to` as a string. When a client sends `to` as an array, `finance.arg.email_internal_to` (`path: "$.to"`, `internal_domains_only`) does not match, so an external recipient is not blocked by that rule. Whether the call is stopped then depends on the data-flow rule and the detector score.
+
+## Repository map
+
+| Path | Contents |
+|---|---|
+| `cmd/broker` | the broker binary (configured entirely by environment variables) |
+| `cmd/zt-verify` | offline audit log verifier and record inspector |
+| `cmd/zt-policy` | policy validate, test, sign, verify and diff tool |
+| `cmd/zt-soc` | read-only SOC dashboard server (UI in `soc/`) |
+| `cmd/zt-witness` | optional offline witness sidecar with its own key, verifying checkpoint consistency proofs ([techspec/AUDIT.md](techspec/AUDIT.md)) |
+| `cmd/zt-bench` | evaluation runner: suites, ablations, latency runs |
+| `cmd/zt-train` | fits the detector artefacts in `deploy/artefacts/detect` |
+| `cmd/zt-mlsmoke` | packaging smoke test for the ONNX Runtime build |
+| `cmd/acmesim`, `cmd/acmesim-issuer`, `cmd/acmesim-approver` | test-only simulated enterprise: MCP tool server (26 tools), JWT issuer, step-up approver |
+| `internal/transport`, `internal/jsonrpc`, `internal/mcp` | Streamable HTTP and stdio transports, strict JSON-RPC codec, MCP protocol eras |
+| `internal/identity` | JWT and JWKS verification |
+| `internal/gateway` | the request pipeline, refusals, step-up, forwarding |
+| `internal/policy` | policy schema, loader, evaluator, signing |
+| `internal/detect`, `internal/analysis` | detectors (structural rules, embeddings, classifier, DLP, taint) and their assembly |
+| `internal/decide` | verdict, risk and trust computation |
+| `internal/session` | per-session taint and trust state |
+| `internal/audit`, `internal/quarantine` | audit log, checkpoints, OCSF mapping; storage for withheld originals |
+| `internal/approve`, `internal/upstream` | approver client; upstream MCP clients |
+| `internal/config`, `internal/telemetry`, `internal/core`, `internal/archcheck` | configuration, metrics and traces, shared types, dependency-rule test |
+| `policy/` | the Acme Global policy bundle: tool catalogue, resources, five agent policies |
+| `sim/` | AcmeSim data, server, issuer and approver packages |
+| `deploy/` | Dockerfiles, compose stack, model lock file and fetch script, detector artefacts |
+| `bench/` | suite generator, runner, CI gates, dataset fetchers, results |
+| `train/` | classifier training and scoring scripts (run on Colab) |
+| `techspec/` | design specs, one per component |
+| `writeup/` | evaluation report and decision ledger |
+| `research/` | background research notes |
+| `scripts/` | `demo.sh`, `demo-tamper.sh`, `bench-all.sh` |
+
+## Configuration
+
+The broker reads all settings from the environment once at startup (`internal/config/config.go`); a missing required variable stops it with an error naming every missing key. The compose file sets a working configuration. The main variables:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ZT_DOWNSTREAM` | `http` | `http` (Streamable HTTP server) or `stdio` |
+| `ZT_LISTEN_ADDR` | `0.0.0.0:8080` | MCP listen address |
+| `ZT_ADMIN_ADDR` | `127.0.0.1:9090` | `/readyz` and `/metrics` |
+| `ZT_UPSTREAM_URL` / `ZT_UPSTREAM_CMD` | none | upstream MCP server URL, or a command to run over stdio |
+| `ZT_ALLOWED_HOSTS`, `ZT_ALLOWED_ORIGINS` | empty (not checked) | Host and Origin allow-lists |
+| `ZT_CALL_TIMEOUT` | `28s` | end-to-end budget per call |
+| `ZT_APPROVER`, `ZT_APPROVER_URL` | `deny` (`sandbox` when a URL is set) | step-up approver |
+| `ZT_TOKEN_SOURCE` | `bearer` | where the agent JWT comes from |
+| `ZT_TOKEN_ISSUER`, `ZT_TOKEN_AUDIENCE`, `ZT_JWKS_PATH` | required | JWT validation |
+| `ZT_TOKEN_TYP`, `ZT_TOKEN_MAX_TTL`, `ZT_TOKEN_REPLAY_MODE`, `ZT_TOKEN_AGENT_CLAIM` | `at+jwt`, `1h`, `allow_reuse`, `sub` | token rules |
+| `ZT_POLICY_PATH` | required | policy bundle |
+| `ZT_POLICY_PUBKEY_PATH`, `ZT_POLICY_ALLOW_UNSIGNED` | none, `false` | policy signature check |
+| `ZT_POLICY_POLL_INTERVAL` | `1s` | hot-reload poll interval |
+| `ZT_AUDIT_PATH`, `ZT_AUDIT_KEY_PATH` | required | audit log and signing key |
+| `ZT_AUDIT_PUBKEY_PATH`, `ZT_AUDIT_CHECKPOINT_DIR` | `<key>.pub`, `<audit dir>/checkpoints` | verification key and checkpoints |
+| `ZT_AUDIT_CHECKPOINT_RECORDS`, `ZT_AUDIT_CHECKPOINT_INTERVAL` | `100`, `5s` | checkpoint cadence |
+| `ZT_AUDIT_FORMAT` | `native` | `native` or `sandbox` record format |
+| `ZT_AUDIT_WITNESS_SOCK`, `ZT_AUDIT_ANCHOR_DIR` | none | optional witness and anchors |
+| `ZT_QUARANTINE_DIR`, `ZT_QUARANTINE_MAX_BYTES` | `/var/lib/zt/quarantine`, 256 MiB | originals of sanitised or withheld results |
+| `ZT_DETECTORS` | `all` | detector selection |
+| `ZT_MODELS_DIR`, `ZT_ORT_LIB_DIR`, `ZT_DETECT_ARTEFACTS_DIR` | `/opt/zt/models`, `/usr/lib`, `/opt/zt/artefacts/detect` | model files, ONNX Runtime library, fitted artefacts |
+| `ZT_PURIFY` | `false` | sentence-level purification of flagged text |
+| `ZT_LOG_LEVEL`, `ZT_BROKER_ID` | `info`, empty | logging and the broker id stamped on audit records |
+| `OTEL_*` | SDK defaults | standard OpenTelemetry trace export settings |
+
+The full list and the rules behind each setting are in [techspec/PROXY.md](techspec/PROXY.md).
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). Third-party components and model licences are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).

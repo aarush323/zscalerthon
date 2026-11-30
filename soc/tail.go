@@ -29,7 +29,6 @@ type tailer struct {
 	active    *os.FileInfo
 	offset    int64
 	pending   []byte
-	lastSeq   int64
 	seenNames map[string]bool
 }
 

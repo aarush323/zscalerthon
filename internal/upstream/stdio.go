@@ -32,7 +32,7 @@ const (
 	// DefaultShutdownWaitTerm is the SIGTERM grace period before SIGKILL (PROXY D3).
 	DefaultShutdownWaitTerm = 2 * time.Second
 	// DefaultBackoffMin is the initial restart backoff (PROXY D3).
-	DefaultBackoffMin = 1 * time.Second
+	DefaultBackoffMin = 1 * time.Second //nolint:revive // "Min" is minimum (pairs with DefaultBackoffMax), not minutes
 	// DefaultBackoffMax is the maximum restart backoff (PROXY D3).
 	DefaultBackoffMax = 30 * time.Second
 	// DefaultStderrBytesPerSec caps logged stderr volume per child (64 KiB/s, PROXY D3).
@@ -118,7 +118,7 @@ func NewStdioClient(cfg StdioConfig) (*StdioClient, error) {
 	}
 	baseEnv := cfg.BaseEnv
 	if baseEnv == nil {
-		baseEnv = os.Environ()
+		baseEnv = os.Environ() //nolint:forbidigo // not configuration: the child's environment, filtered to the EnvPassthrough allowlist by buildChildEnv
 	}
 	c := &StdioClient{
 		cfg:      cfg,
@@ -398,7 +398,9 @@ type stdioChild struct {
 }
 
 func (c *StdioClient) spawnChild(key childKey) (*stdioChild, error) {
-	cmd := exec.Command(c.cfg.Cmd[0], c.cfg.Cmd[1:]...)
+	// G204: the upstream argv is the operator's configuration. noctx: the child outlives any one request; its
+	// lifetime is the graceful stdin-close / SIGTERM / SIGKILL shutdown (PROXY D3), not a context.
+	cmd := exec.Command(c.cfg.Cmd[0], c.cfg.Cmd[1:]...) //nolint:gosec,noctx // see the comment above
 	cmd.Env = append([]string(nil), c.env...)
 
 	stdin, err := cmd.StdinPipe()

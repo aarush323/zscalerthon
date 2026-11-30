@@ -49,6 +49,8 @@ var bannedComplianceTokens = []string{
 
 // Lint runs all 10 static lint rules (L01-L10) and schema checks on b.
 // It is pure (zero I/O, deterministic ordering).
+//
+//nolint:gocyclo // a flat sequence of independent L01-L10/schema checks kept in spec order
 func Lint(b *Bundle) []LintFinding {
 	if b == nil {
 		return []LintFinding{{Rule: "SCHEMA", Message: "bundle is nil"}}
@@ -869,6 +871,8 @@ func Compile(b *Bundle, digest, signerKeyID string, loadedAt time.Time) (*Snapsh
 // DiffPrivilege deterministically compares old and next snapshots and returns:
 //   - change: PrivilegeExpanded, PrivilegeNarrowed, or PrivilegeUnchanged
 //   - expanded: sorted list of human-readable privilege expansion items (empty unless expanded).
+//
+//nolint:gocyclo // a flat per-field old-vs-next comparison, one independent branch per policy field
 func DiffPrivilege(old, next *Snapshot) (string, []string) {
 	if old == nil || next == nil {
 		return PrivilegeUnchanged, nil
@@ -968,11 +972,12 @@ func DiffPrivilege(old, next *Snapshot) (string, []string) {
 		}
 
 		// Time window.
-		if oldAg.TimeWindow != nil && nextAg.TimeWindow == nil {
+		switch {
+		case oldAg.TimeWindow != nil && nextAg.TimeWindow == nil:
 			expanded = append(expanded, fmt.Sprintf("agent %s time_window removed", agentID))
-		} else if oldAg.TimeWindow == nil && nextAg.TimeWindow != nil {
+		case oldAg.TimeWindow == nil && nextAg.TimeWindow != nil:
 			narrowed = true
-		} else if oldAg.TimeWindow != nil && nextAg.TimeWindow != nil {
+		case oldAg.TimeWindow != nil && nextAg.TimeWindow != nil:
 			if nextAg.TimeWindow.OutsideAction < oldAg.TimeWindow.OutsideAction {
 				expanded = append(expanded, fmt.Sprintf("agent %s time_window outside_action relaxed: %s -> %s", agentID, oldAg.TimeWindow.OutsideAction, nextAg.TimeWindow.OutsideAction))
 			} else if nextAg.TimeWindow.OutsideAction > oldAg.TimeWindow.OutsideAction {

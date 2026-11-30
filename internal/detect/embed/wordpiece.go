@@ -51,7 +51,7 @@ type tokenizerFile struct {
 }
 
 func loadWordPiece(path string) (*wordPiece, error) {
-	raw, err := os.ReadFile(path) // #nosec G304 -- model directory from the operator's configuration
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- model directory from the operator's configuration
 	if err != nil {
 		return nil, err
 	}

@@ -29,7 +29,7 @@ func DecodeYAML(raw []byte) (*Bundle, error) {
 
 	// Reject trailing YAML documents.
 	var extra yaml.Node
-	if err := dec.Decode(&extra); err != io.EOF {
+	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
 		if err == nil {
 			return nil, invalidf("policy YAML must contain a single document")
 		}

@@ -42,5 +42,5 @@ run heldout2 --suite heldout2 --split heldout --both-approvers=true
 [ -d bench/suites-local/benign-real ] && run benign-real --suites-dir bench/suites-local --suite benign-real --split heldout --both-approvers=false
 run heldout-old --suite injection,exfiltration,benign,abuse,escalation,integrity,identity --split heldout --both-approvers=false
 
-python3 -I scripts/bench_summary.py "$out" >"$out/SUMMARY.md"
+python3 -I scripts/bench_summary.py "$out" "$models" "$arts" >"$out/SUMMARY.md"
 cat "$out/SUMMARY.md"

@@ -19,7 +19,7 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 		g.unknownAgent(ctx, rc, out)
 		return
 	}
-	fwd := rc.msg
+	var fwd *jsonrpc.Message
 	if rc.msg.Method == "initialize" {
 		fwd = withParams(rc.msg, rewriteTopCaps(rc.msg.Params, "capabilities"))
 	} else {
@@ -51,7 +51,7 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 			if v := g.d.Detect.ToolDefinition(ctx, []string{instr}, "", dc); v.Poisoned {
 				g.flagged.add(v.Dests)
 				res["instructions"] = jsontext.Value(`""`)
-				g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "instructions_withheld"})
+				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "instructions_withheld"})
 			}
 		}
 	}
@@ -77,7 +77,7 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 		}
 	}
 	clean, _, _ := jsonrpc.StripReservedMeta(marshal(res), jsonrpc.ReservedMetaPrefix)
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: rc.msg.Method})
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: rc.msg.Method})
 	_ = out.Reply(jsonrpc.Response(rc.msg.ID, clean), 200, headers)
 }
 
@@ -161,7 +161,7 @@ func resourceClass(snap *policy.Snapshot, uri string) core.Class {
 
 func (g *Gateway) refuseNonTool(ctx context.Context, rc *reqCtx, out Responder, reason string) {
 	v := core.Verdict{Outcome: core.Block, Agent: core.AgentExplanation{Code: "policy", Reason: reason, Hint: "Use resources your role is allowed to read."}}
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindCallRefused, Verdict: &v, Outcome: core.OutcomeRefused})
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindCallRefused, Verdict: &v, Outcome: core.OutcomeRefused})
 	e := jsonrpc.NewError(jsonrpc.CodeRefused, reason)
 	e.Data = marshal(verdictMeta(v, rc.decision))
 	_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, e), 200, nil)
@@ -178,13 +178,17 @@ func (g *Gateway) completion(ctx context.Context, rc *reqCtx, out Responder) {
 }
 
 // passthrough relays a policy-listed custom method with its scan mode (PROXY D5 escape hatch).
+//
+// Known gap: pt.ScanMode (params, params+result) is not applied yet, so a listed method is relayed unscanned.
+//
+//nolint:revive // pt is kept so the dispatch signature carries the scan mode; see the known gap above
 func (g *Gateway) passthrough(ctx context.Context, rc *reqCtx, out Responder, pt policy.PassthroughRule) {
 	resp, err := g.forward(ctx, rc, rc.msg, nil)
 	if err != nil {
 		_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(jsonrpc.CodeInternalError, "upstream unavailable")), 502, nil)
 		return
 	}
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "passthrough"})
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "passthrough"})
 	_ = out.Reply(resp.Msg, 200, nil)
 }
 

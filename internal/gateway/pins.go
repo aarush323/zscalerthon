@@ -2,9 +2,10 @@ package gateway
 
 import (
 	"encoding/json/jsontext"
-	"github.com/aarush323/zscalerthon/internal/core"
 	"slices"
 	"sync"
+
+	"github.com/aarush323/zscalerthon/internal/core"
 )
 
 // PinnedTool is one tool definition as first seen (PROXY D10).

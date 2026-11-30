@@ -25,6 +25,7 @@ type PolicyFacts struct {
 	MaxStepUps   int            // agent.max_step_ups_per_session (0 = no cap)
 	RevealSecret bool           // allow-rule reveal_secrets for this tool (response phase)
 	Impact       float64        // tool impact_override (0 = use the table)
+	OrgName      string         // org.name display name for agent-facing text ("" = neutral wording)
 }
 
 // LeafScore is one result leaf's fused injection evidence (response phase).

@@ -147,7 +147,7 @@ func (g *Gateway) forward(ctx context.Context, rc *reqCtx, m *jsonrpc.Message, o
 		return resp, err
 	}
 	if resp.Msg == nil || resp.Msg.ID != up {
-		g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "unsolicited_upstream_response"})
+		_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "unsolicited_upstream_response"})
 		return resp, ErrUpstreamProtocol
 	}
 	resp.Msg.ID = rc.msg.ID

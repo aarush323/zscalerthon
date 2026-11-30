@@ -61,19 +61,35 @@ func TestPageAndAPIFixtures(t *testing.T) {
 	waitForSeq(t, srv, 12)
 	waitForIntegrity(t, srv)
 
-	// The page is self-contained: one HTML document, no external assets.
-	pageReq := httptest.NewRequest(http.MethodGet, "/", nil)
-	pageRec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(pageRec, pageReq)
-	if pageRec.Code != http.StatusOK {
-		t.Fatalf("page = %d", pageRec.Code)
+	// Both pages are self-contained: one HTML document each, assets only from this server (no CDN; no internet).
+	for path, want := range map[string]string{"/console": "Live decision feed", "/": "/console"} {
+		pageReq := httptest.NewRequest(http.MethodGet, path, nil)
+		pageRec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(pageRec, pageReq)
+		if pageRec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", path, pageRec.Code)
+		}
+		page := pageRec.Body.String()
+		if !strings.Contains(page, "ZeroTrust SOC") && path == "/console" || !strings.Contains(page, want) {
+			t.Fatalf("%s is missing %q", path, want)
+		}
+		if strings.Contains(page, "<script src") || strings.Contains(page, "<link rel=\"stylesheet\"") || strings.Contains(page, "https://fonts.") {
+			t.Fatalf("%s references external assets", path)
+		}
 	}
-	page := pageRec.Body.String()
-	if !strings.Contains(page, "ZeroTrust SOC") || !strings.Contains(page, "Live decision feed") {
-		t.Fatal("page is missing dashboard panels")
+	for _, a := range []string{"/assets/mona-sans.woff2", "/assets/hero.jpg", "/assets/console.jpg"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, a, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s = %d", a, rec.Code)
+		}
 	}
-	if strings.Contains(page, "<script src") || strings.Contains(page, "<link rel=\"stylesheet\"") {
-		t.Fatal("page references external assets")
+	for _, bad := range []string{"/assets/../server.go", "/assets/DESIGN.md", "/nope"} {
+		rec := httptest.NewRecorder()
+		srv.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, bad, nil))
+		if rec.Code == http.StatusOK {
+			t.Fatalf("%s served", bad)
+		}
 	}
 
 	ts := httptest.NewServer(srv.Handler())

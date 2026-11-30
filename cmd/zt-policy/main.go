@@ -74,7 +74,7 @@ func cmdLint(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: zt-policy lint <policy.yaml>")
 		return 2
 	}
-	raw, err := os.ReadFile(args[0])
+	raw, err := os.ReadFile(args[0]) // #nosec G304 G703 -- the operator names the policy file to lint
 	if err != nil {
 		fmt.Fprintf(stderr, "read %s: %v\n", args[0], err)
 		return 1
@@ -162,7 +162,7 @@ func cmdKeygen(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "marshal keyring: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(*outPub, append(keyringJSON, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(*outPub, append(keyringJSON, '\n'), 0o644); err != nil { // #nosec G306 -- public keyring, read by the broker under another uid
 		fmt.Fprintf(stderr, "write keyring: %v\n", err)
 		return 1
 	}
@@ -219,7 +219,7 @@ func cmdSign(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "marshal envelope: %v\n", err)
 		return 1
 	}
-	if err := os.WriteFile(*outPath, append(outBytes, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(*outPath, append(outBytes, '\n'), 0o644); err != nil { // #nosec G306 G703 -- operator-named output path; signed policy envelope, read by the broker under another uid; integrity is the signature
 		fmt.Fprintf(stderr, "write envelope: %v\n", err)
 		return 1
 	}
@@ -305,7 +305,7 @@ func cmdDiff(args []string, stdout, stderr io.Writer) int {
 }
 
 func loadAndCompileYAML(path string) (*policy.Snapshot, error) {
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(path) // #nosec G304 G703 -- the operator names the policy file on the command line
 	if err != nil {
 		return nil, err
 	}

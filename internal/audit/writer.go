@@ -200,7 +200,7 @@ func Open(cfg WriterConfig) (*Writer, error) {
 		return nil, err
 	}
 
-	f, err := os.OpenFile(cfg.Path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+	f, err := os.OpenFile(cfg.Path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640) // #nosec G302 -- AUDIT.md mode 0640: the SOC reader group tails the log
 	if err != nil {
 		_ = w.merkle.Close()
 		return nil, fmt.Errorf("open audit log %s: %w", cfg.Path, err)
@@ -215,7 +215,7 @@ func Open(cfg WriterConfig) (*Writer, error) {
 	w.fileSize = info.Size()
 
 	if cfg.SandboxAuditPath != "" {
-		mf, err := os.OpenFile(cfg.SandboxAuditPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+		mf, err := os.OpenFile(cfg.SandboxAuditPath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640) // #nosec G302 -- AUDIT.md mode 0640: the SOC reader group tails the log
 		if err != nil {
 			_ = w.file.Close()
 			_ = w.merkle.Close()
@@ -744,7 +744,7 @@ func (w *Writer) rotateSegment() error {
 		return err
 	}
 
-	newFile, err := os.OpenFile(w.cfg.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o640)
+	newFile, err := os.OpenFile(w.cfg.Path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|os.O_APPEND, 0o640) // #nosec G302 -- AUDIT.md §rotation mode 0640: the SOC reader group tails the log
 	if err != nil {
 		return fmt.Errorf("open new audit segment: %w", err)
 	}

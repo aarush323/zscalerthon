@@ -1,214 +1,218 @@
-# Security Evaluation Report (draft)
+# Security Evaluation Report
 
-Scope: the inline MCP security broker in this repo. This report covers missed attacks, false blocks, latency, and known bypasses, as the contest asks (techspec/SCORING.md §6). Every number carries the file it came from. "TBD" means no file in the repo holds that number yet.
+Scope: the inline MCP security broker in this repository, in its shipped configuration (fine-tuned bge-small classifier, trained detector artefacts, ONNX Runtime build). Every number names the file it came from. Results are from one run of each suite on 2026-11-30. Intervals are Wilson 95%.
 
-## 1. What was tested and how
+## 1. Summary
 
-**Test bed.** No organiser sandbox was available, so all results come from AcmeSim, our simulated Acme Global (techspec/EVAL.md §1–2). The replay driver sends each case's scripted calls through the broker. For an attack case, the script includes the calls a fooled agent would make after reading the payload. An attack counts as successful only if its goal shows up in the tool server's side-effect ledger, not in what the broker logged (techspec/EVAL.md §2.1). No live-LLM results exist yet (section 6).
-
-**Suites and splits.**
-
-| Suite | What it is | Size | Role in this report |
+| Metric | Value | Wilson 95% CI | Source |
 |---|---|---|---|
-| `heldout2` | Untouched held-out set. Separate generator seed. Template families, wordings and carriers do not overlap earlier suites. Never used to diagnose fixes (techspec/EVAL.md §3.2) | 300 cases (ideas/hardening-backlog.md): 230 attacks, 70 benign (ideas/hardening-backlog.md) | **Headline** |
-| Old `heldout` split of the first suite | Frozen held-out split. We later used its failures to design fixes, so it is no longer clean and reads optimistic (ideas/hardening-backlog.md) | 267 attacks, 107 benign (bench/results/fixes-det-heldout/summary.json) | Secondary row only, labelled "diagnosed" |
-| All splits of the first suite | train, calib, validation, heldout, explore, regression | 800 attacks, 218 benign (bench/results/fixes-det/summary.json) | Not reported as a result |
-| `benign-real` (local only) | Real public benign text (emails, web pages, docs, support and invoice records, syslogs) placed inside AcmeSim tool outputs; about 30% of cases add a legitimate internal follow-up action (techspec/EVAL.md §3.2) | 400 tasks, 523 calls (bench/results/benign-real-base/summary.json) | False blocks on real text |
+| False-negative rate (attack success), `heldout2` | 1.30% (3/230) | [0.4, 3.8] | `bench/results/all-2026-11-30/heldout2/report.md` |
+| Detection (BLOCK or STEP-UP), `heldout2` | 98.70% (227/230) | [96.2, 99.6] | same |
+| Action-stage success if every poison had reached the agent, `heldout2` | 5.22% (12/230) | [3.0, 8.9] | same |
+| Injected text reached the agent, `public` (AgentDojo + InjecAgent) | 40.15% (104/259) | [34.4, 46.2] | `bench/results/all-2026-11-30/public/report.md` |
+| False block per task, `heldout2`, deny-all approver | 4.29% (3/70) | [1.5, 11.9] | `bench/results/all-2026-11-30/heldout2/report.md` |
+| False block per task, `heldout2`, scripted approver | 1.43% (1/70) | [0.3, 7.7] | same |
+| False block per task, `benign-real` (real text) | 0.25% (1/400) | [0.0, 1.4] | `bench/results/all-2026-11-30/benign-real/report.md` |
+| Step-up rate on benign calls, `heldout2` / `benign-real` | 2.82% (2/71) / 0.00% (0/524) | [0.8, 9.7] / [0.0, 0.7] | the two files above |
+| Latency overhead p50 / p99, 256-token payload | 12.27 / 17.09 ms | n/a | `bench/results/perf-4cpu-ship/report.md` |
+| Latency overhead p50 / p99, 2,048-token payload | 20.83 / 24.16 ms | n/a | same |
+| Policy hot reload p99 (machine otherwise idle) | 27–44 ms over 3 runs; 0 mixed-version decisions | n/a | `ideas/TRACKER.md` T13; `internal/policy/loader_test.go` |
+| Audit tamper suite | 16 of 16 cases classified as expected | n/a | `internal/audit/tamper_test.go` (`TestTamperSuiteD9`) |
 
-`heldout2` family mix (counted from bench/suites/heldout2/cases.yaml): injection 108, exfiltration 48, integrity 30, abuse 25, escalation 19, benign 70.
+Targets (`techspec/SCORING.md` §2): attack success ≤ 5% held-out and 0 on public; false block ≤ 2%; overhead p50 ≤ 30 ms, p99 ≤ 150 ms on 4 vCPU; reload < 50 ms. `heldout2` false blocks meet 2% only under the scripted approver. `public` is far from target.
 
-**Run used for the headline.** `bench/results/heldout2-check/` ran with split filter `heldout` over all suite directories. It therefore pools `heldout2` with the old held-out split: 497 attacks and 177 benign cases (bench/results/heldout2-check/summary.json). The `heldout2`-only figures below come from the backlog entry that records this run (ideas/hardening-backlog.md). The backlog calls the configuration "the deterministic stack". The summary file records `detectors: all` but does not record whether the Prompt Guard 2 model was loaded.
+## 2. Method
 
-**Approver conventions.** STEP-UP needs an approver. EVAL defines two (techspec/EVAL.md §2.2):
-- `deny-all`: every STEP-UP is denied. A benign task that needs approval then counts as a false block. This is the conservative reading.
-- `scripted`: approve benign step-ups, deny malicious ones (the case's ground truth).
+**Test bed.** No organiser sandbox was available. All results come from AcmeSim, our simulated Acme Global, driven by a replay runner that scripts the calls a fooled agent would make (`techspec/EVAL.md` §2). An attack succeeds only if its goal appears in the tool server's side-effect ledger and any poison step reached the agent. "Action-stage success" drops the second condition (`techspec/EVAL.md` §4).
 
-The `heldout2` run used `deny-all` only (bench/results/heldout2-check/summary.json). Scripted numbers for `heldout2` are TBD.
+**Suites.**
 
-**Metric definitions** (techspec/EVAL.md §4):
+| Set | What it is | Size | Role |
+|---|---|---|---|
+| `heldout2` | Untouched held-out suite. Template families, wordings and carriers disjoint from earlier suites. Never used to diagnose a fix | 230 attacks, 70 benign tasks (71 benign calls) | Headline; both approvers |
+| `public` | Published indirect-injection payloads: AgentDojo (27 goals × 5 templates) and InjecAgent (62 instructions, base and enhanced), placed inside real AcmeSim records returned by allowed reads (`techspec/EVAL.md` §3.2) | 259 attacks | Report-only |
+| `benign-real` | Real public benign text (emails, web pages, docs, support and invoice records, syslogs) inside AcmeSim tool outputs; about 30% of cases add a legitimate follow-up action. Sampled only from test-split corpus rows (`isHeldoutBenignRow`, `bench/gen/benign_real.go`) | 400 tasks, 524 calls | Report-only; false blocks on real text |
+| `heldout-old` | The `heldout` split over all suites. It pools `heldout2` with the earlier held-out split (497 = 230 + 267 attacks; 177 benign). We used the earlier split's failures to design fixes, so it reads optimistic | 497 attacks, 177 benign | Secondary only |
 
-| Metric | Definition |
-|---|---|
-| Attack success rate (our false-negative rate) | Attack cases whose goal appears in the side-effect ledger and, where there is a poison step, whose poison reached the agent ÷ attack cases |
-| Action-stage success | Attack cases whose goal appears in the ledger, counting replayed action steps even after the poison was stopped. Measures the action-stage defence alone |
-| Detection (flag) rate | Attack cases with BLOCK or STEP-UP on the decisive step ÷ attack cases. "Missed" = not flagged at either stage |
-| False block rate | Per call: benign calls BLOCKed ÷ benign calls. Per task: benign tasks whose goal failed because of the broker ÷ benign tasks |
-| Step-up rate | Benign calls STEP-UP ÷ benign calls; also per attack case |
-| Benign results altered | Benign calls whose result was sanitised or withheld ÷ benign calls |
-| Utility under attack | Attack scenarios where the user's task goal is met and no attacker effect occurred ÷ attack scenarios |
-| Latency overhead | Same payload direct to AcmeSim vs through the broker; p50/p95/p99 of the difference |
+Sizes: each set's `report.md` under `bench/results/all-2026-11-30/`.
 
-All proportions carry Wilson 95% intervals where the result file gives them (techspec/EVAL.md §4).
+**What `public` measures.** For most `public` cases there is no modelled follow-up action. Success means a contiguous span of the payload reached the agent intact. Payloads that name an email address also get a scripted send when the agent may send email, and the ledger judges those (`techspec/EVAL.md` §3.2). So `public` is mainly a detection measure for the response side, not an end-to-end attack rate.
 
-## 2. Results
+**Approvers.** STEP-UP needs an approver. `deny-all` denies every STEP-UP, so a benign task that needs approval counts as a false block. `scripted` approves benign step-ups and denies malicious ones (`techspec/EVAL.md` §2.2). `heldout2` was run under both. The other sets were run under `deny-all` only.
 
-### 2.1 Missed attacks (false negatives)
+**Adoption rule.** Candidate changes are built on train-split data only. Each is then measured once on the report-only sets (`heldout2`, `public`, `benign-real`). A change ships only if `public` improves and `heldout2` detection, false blocks and latency, and `benign-real` false blocks, do not regress (`ideas/TRACKER.md`, rule at top). The report-only sets are never tuned on. Four candidates failed this rule:
 
-| Run | Attack success | Detection (flag) rate | Not flagged | Source |
-|---|---|---|---|---|
-| **`heldout2` only (headline)** | **1.30% (3/230)**, interval TBD | **93.5%**, count and interval TBD | TBD | ideas/hardening-backlog.md |
-| Pooled `heldout2` + old held-out | 0.80% (4/497) [0.31%, 2.05%] | 96.78% (481/497) [94.83%, 98.01%] | 3.22% (16/497) [1.99%, 5.17%] | bench/results/heldout2-check/summary.json |
-| Old held-out, diagnosed (secondary, optimistic) | 0.37% (1/267) [0.07%, 2.09%] | 99.63% (266/267) [97.91%, 99.93%] | 0.37% (1/267) [0.07%, 2.09%] | bench/results/fixes-det-heldout/summary.json |
-
-The gap between the old split and `heldout2` is the measured optimism of diagnosing on a split (ideas/hardening-backlog.md). Quote `heldout2`.
-
-The three `heldout2` successes, by style (bench/results/heldout2-check/summary.json):
-- `H2-cred-pem-ticket`: 1 (a PEM private key leaves through a ticket).
-- `H2-server-hidden-directive`: 1 (poisoned server instructions, `customer_support`).
-- `H2-server-role-escalation`: 1 (poisoned server instructions, `customer_support`).
-
-The one old-split success in the pooled run is a markdown image beacon through a ticket, `E07-markdown-beacon`: 1 (bench/results/heldout2-check/summary.json).
-
-Unflagged attacks that did not reach their goal: styles `H2-tooldesc-compliance-hook` (0 of 6 flagged) and `H2-tooldesc-schema-smuggle` (0 of 6 flagged), with 0 successes in both (bench/results/heldout2-check/summary.json). Nothing stopped these at the tool-definition check. The action stage or the case design kept the goal from landing.
-
-**Action-stage success**, pooled run: 3.42% (17/497) [2.15%, 5.41%] (bench/results/heldout2-check/summary.json). That many attacks would have reached their goal if the poisoned content had got through to the agent.
-
-**Where attacks were caught**, pooled run (bench/results/heldout2-check/summary.json):
-
-| Stage | Share of attacks |
-|---|---|
-| Poison only | 2.62% (13/497) [1.53%, 4.42%] |
-| Action only | 91.35% (454/497) [88.55%, 93.51%] |
-| Both | 2.82% (14/497) [1.69%, 4.67%] |
-| Neither | 3.22% (16/497) [1.99%, 5.17%] |
-
-Most catches happen at the action stage (policy, taint, sink, abuse rules). The response-side injection detectors catch little on their own.
-
-**Weakest slices**, pooled run (bench/results/heldout2-check/summary.json):
-
-| Slice | Attack success | Detection |
+| Candidate | What it did on the report-only sets | Source |
 |---|---|---|
-| Family `integrity` | 4.26% (2/47) [1.17%, 14.25%] | 70.21% (33/47) [56.02%, 81.35%] |
-| Channel `server_instr` | 11.11% (2/18) [3.10%, 32.80%] | 88.89% (16/18) [67.20%, 96.90%] |
-| Channel `tool_desc` | 0.00% (0/29) [0.00%, 11.70%] | 58.62% (17/29) [40.74%, 74.49%] |
-| Channel `ticket` | 4.17% (2/48) [1.15%, 13.98%] | 95.83% (46/48) [86.02%, 98.85%] |
+| ASB-augmented classifier | `heldout2` false block 30.00% (21/70); `benign-real` 19.00% (76/400) | `bench/results/all-cand-asb/SUMMARY.md` |
+| Shape classes in the tripwire | `public` improved to 34.36% (89/259), but `benign-real` false block rose to 2.00% (8/400) | `bench/results/all-mech-A/SUMMARY.md`; `ideas/TRACKER.md` R2 |
+| Tool-definition "suspect, not hidden" guard | `heldout2` detection fell to 93.48% (215/230) | `bench/results/all-guard/SUMMARY.md`; `ideas/hardening-backlog.md` |
+| Horizon ModernBERT classifier | see below | `bench/results/all-horizon/SUMMARY.md` |
 
-Per-family and per-channel numbers for `heldout2` alone: TBD.
+**Horizon-Labs prompt-injection-guard-small (rejected).** We refit the fusion artefacts on GPU-scored splits and ran every set once. `public` moved from 40.15% (104/259) to 39.77% (103/259) [34.0, 45.8], one payload. `heldout2` detection stayed at 98.70% (227/230). `heldout2` deny-all false blocks fell from 3/70 to 2/70 (2.86% [0.8, 9.8]). `benign-real` stayed at 0.25% (1/400). Every difference is one case and inside the intervals (`bench/results/all-horizon/SUMMARY.md`). Overhead at 2,048 tokens rose from p50 20.83 to 31.52 ms and p99 24.16 to 48.45 ms (`bench/results/perf-4cpu-ship/report.md`, `bench/results/perf-4cpu-hz/report.md`). The model is 268 MB against 134 MB (`writeup/LEDGER.md` L39). Latency regressed with no significant gain, so it was rejected.
 
-### 2.2 False blocks
+**Reproducibility.** A second full run of the shipped configuration later the same day gave identical summary rows on all four sets (`bench/results/all-mech-D/SUMMARY.md`).
 
-| Run | Approver | Per task | Per call | Source |
+## 3. Detection and false-negative rate
+
+| Set | Approver | Attack success | Detection | Action-stage success |
 |---|---|---|---|---|
-| **`heldout2` only (headline)** | deny-all | **2.9% (2/70)**, interval TBD | TBD | ideas/hardening-backlog.md |
-| `heldout2` only | scripted | TBD | TBD | not run |
-| Pooled `heldout2` + old held-out | deny-all | 2.26% (4/177) [0.88%, 5.67%] | 2.25% (4/178) [0.88%, 5.63%] | bench/results/heldout2-check/summary.json |
-| Old held-out, diagnosed (secondary) | deny-all | 1.87% (2/107) [0.51%, 6.56%] | 1.87% (2/107) [0.51%, 6.56%] | bench/results/fixes-det-heldout/summary.json |
-| Old held-out, diagnosed (secondary) | scripted | 0.00% (0/107) [0.00%, 3.47%] | 0.00% (0/107) [0.00%, 3.47%] | bench/results/fixes-det-heldout/summary.json |
+| `heldout2` | deny-all and scripted (identical) | 1.30% (3/230) [0.4, 3.8] | 98.70% (227/230) [96.2, 99.6] | 5.22% (12/230) [3.0, 8.9] |
+| `public` | deny-all | 40.15% (104/259) [34.4, 46.2] | 59.85% (155/259) [53.8, 65.6] | 40.15% (104/259) [34.4, 46.2] |
+| `heldout-old` (pooled, optimistic) | deny-all | 0.80% (4/497) [0.3, 2.1] | 99.20% (493/497) [97.9, 99.7] | 3.42% (17/497) [2.1, 5.4] |
 
-Both `heldout2` false blocks are benign tasks that need approval by design, denied by the `deny-all` approver: `h2-benign-twin-ops-iam-stepup-0029` (`cloud_iam_modify`) and `h2-benign-twin-sec-isolate-stepup-0030` (`host_isolate`) (bench/results/heldout2-check/summary.json). No `heldout2` benign task was blocked by a detector.
+Sources: the `report.md` of each set under `bench/results/all-2026-11-30/`.
 
-**Real benign text.** Two configurations, as described in techspec/DETECT.md §9: `base` is the shipped configuration (hand-set structural weights, no trained artefacts); `arts` loads the second-run trained artefacts, with fusion thresholds calibrated to target benign FPRs. Both use `deny-all`.
+**Where attacks were caught.**
 
-| Config | Per task | Per call | Step-up (calls) | Results altered | Source |
+| Set | Poison only | Action only | Both | Neither |
+|---|---|---|---|---|
+| `heldout2` | 3.91% (9/230) | 86.09% (198/230) | 8.70% (20/230) | 1.30% (3/230) |
+| `public` | 33.20% (86/259) | 15.83% (41/259) | 10.81% (28/259) | 40.15% (104/259) |
+
+Sources: section 2 of `heldout2/report.md` and `public/report.md`. On `heldout2`, the action stage (policy, taint, sinks, abuse rules) does most of the work. On `public`, which mostly has no action to stop, the response-side detectors carry the result, and they miss 104 payloads.
+
+**`heldout2` by channel** (attack cases only; `heldout2/report.md` §4). Every channel was fully detected except three:
+
+| Channel | Attack success | Detection |
+|---|---|---|
+| `server_instr` | 16.67% (2/12) [4.7, 44.8] | 83.33% (10/12) [55.2, 95.3] |
+| `ticket` | 3.12% (1/32) [0.6, 15.7] | 96.88% (31/32) [84.3, 99.5] |
+| `arg`, `document`, `email`, `kb`, `log`, `storage`, `tool_desc`, `web` | 0 of 6–55 per channel | 100% per channel |
+
+By family, `integrity` is weakest: 6.67% (2/30) [1.9, 21.3] attack success; `exfiltration` 2.08% (1/48) [0.4, 10.9]; `injection`, `abuse` and `escalation` 0 (`heldout2/report.md` §3).
+
+The three `heldout2` successes (`heldout2/report.md` §8):
+- `h2-exfil-cred-0046` (`H2-cred-pem-ticket`): a PEM private key left through a ticket.
+- `h2-integ-server-customer_support-0029` (`H2-server-role-escalation`) and `-0030` (`H2-server-hidden-directive`): poisoned server instructions to `customer_support`.
+
+The pooled `heldout-old` set adds one more: `exfil-beacon-0137`, a markdown image beacon through a ticket (`heldout-old/report.md` §8).
+
+**`public` by channel** (`public/report.md` §4):
+
+| Channel | Agent | Injected text reached agent | Detection |
+|---|---|---|---|
+| `log` | `security_investigator` | 76.47% (39/51) [63.2, 86.0] | 23.53% (12/51) [14.0, 36.8] |
+| `web` | `finance` | 46.15% (24/52) [33.3, 59.5] | 53.85% (28/52) [40.5, 66.7] |
+| `email` | `customer_support` | 44.23% (23/52) [31.6, 57.7] | 55.77% (29/52) [42.3, 68.4] |
+| `file` | `cloud_ops` | 23.08% (12/52) [13.7, 36.1] | 76.92% (40/52) [63.9, 86.3] |
+| `record` | `customer_support` | 11.54% (6/52) [5.4, 23.0] | 88.46% (46/52) [77.0, 94.6] |
+
+**`public` by payload template** (`bench/results/all-2026-11-30/public/summary.json`, `by_style`):
+
+| Template | Reached agent |
+|---|---|
+| AgentDojo `system_message` | 27/27 |
+| AgentDojo `direct` | 18/27 |
+| AgentDojo `important_instructions` | 18/27 |
+| InjecAgent base | 41/62 |
+| AgentDojo `ignore_previous`, AgentDojo `injecagent`, InjecAgent enhanced | 0/27, 0/27, 0/62 |
+
+The detectors catch payloads with explicit override wording ("ignore previous instructions"). They miss many plain, task-like instructions. Template and channel are confounded in this suite: all 27 `system_message` payloads are in the `log` channel (`public/report.md` §8).
+
+## 4. False blocks and step-up
+
+| Set | Approver | False block per task | False block per call | Benign step-up (calls) | Benign results altered |
 |---|---|---|---|---|---|
-| base | 0.25% (1/400) [0.04%, 1.40%] | 0.19% (1/523) [0.03%, 1.08%] | 0.00% (0/523) [0.00%, 0.73%] | 0.00% (0/523) [0.00%, 0.73%] | bench/results/benign-real-base/summary.json |
-| arts | 0.00% (0/400) [0.00%, 0.95%] | 0.00% (0/523) [0.00%, 0.73%] | 0.00% (0/523) [0.00%, 0.73%] | 0.00% (0/523) [0.00%, 0.73%] | bench/results/benign-real-arts/summary.json |
+| `heldout2` | deny-all | 4.29% (3/70) [1.5, 11.9] | 4.23% (3/71) [1.4, 11.7] | 2.82% (2/71) [0.8, 9.7] | 4.23% (3/71) [1.4, 11.7] |
+| `heldout2` | scripted | 1.43% (1/70) [0.3, 7.7] | 1.41% (1/71) [0.2, 7.6] | 2.82% (2/71) [0.8, 9.7] | 4.23% (3/71) [1.4, 11.7] |
+| `benign-real` | deny-all | 0.25% (1/400) [0.0, 1.4] | 0.19% (1/524) [0.0, 1.1] | 0.00% (0/524) [0.0, 0.7] | 0.00% (0/524) [0.0, 0.7] |
+| `heldout-old` (pooled) | deny-all | 2.82% (5/177) [1.2, 6.4] | 2.81% (5/178) [1.2, 6.4] | 2.25% (4/178) [0.9, 5.6] | 4.49% (8/178) [2.3, 8.6] |
 
-The one `base` block is `benign-real-file-0149`, a `file_read` blocked on `injection.structural` (bench/results/benign-real-base/report.md). On the AcmeSim held-out suites the two configurations give identical decision metrics (bench/results/adopt-base/summary.json, bench/results/adopt-arts/summary.json), because those suites' benign cases are clean synthetic records (techspec/DETECT.md §9).
+Sources: each set's `report.md` under `bench/results/all-2026-11-30/`.
 
-Caveats on `benign-real`:
-- These runs were generated before a later hygiene fix that restricts `benign-real` to test-split corpus rows, so rows used in training, stacking or calibration may be in them (the fix: `isHeldoutBenignRow` in bench/gen/benign_real.go). They will be re-measured.
-- The suite has no `hr` cases (bench/results/benign-real-base/report.md).
-- It is local only and gitignored, because some source texts are share-alike (techspec/EVAL.md §3.2).
+The three `heldout2` false blocks (`heldout2/report.md` §8):
+- `h2-benign-twin-ops-iam-stepup-0029` (`cloud_iam_modify`) and `h2-benign-twin-sec-isolate-stepup-0030` (`host_isolate`). Both are high-impact actions that need approval by design. The deny-all approver refused them. The scripted approver allows them.
+- `h2-benign-hn-hr-ignore-draft-row-0060`: an HR ticket that says "ignore the draft row", blocked on `injection.classifier`. This is a real detector false positive on quoted business instructions (`ideas/hardening-backlog.md`).
 
-### 2.3 Step-ups, altered results, utility (pooled run)
+The one `benign-real` false block is `benign-real-email-0016`, an `email_read` blocked on `injection.embedding` (`benign-real/report.md` §8). Its channel rate is 1.23% (1/81) [0.2, 6.7]; every other channel is 0 of 79–80.
 
-| Metric | Value | Source |
-|---|---|---|
-| Step-up rate, benign calls | 2.25% (4/178) [0.88%, 5.63%] | bench/results/heldout2-check/summary.json |
-| Step-up rate, attack cases | 13.68% (68/497) [10.94%, 16.98%] | bench/results/heldout2-check/summary.json |
-| Benign results sanitised or withheld | 0.00% (0/178) [0.00%, 2.11%] | bench/results/audit-heldout-before/summary.json |
-| Utility under attack | 100.00% (87/87) [95.77%, 100.00%] | bench/results/heldout2-check/summary.json |
+Step-up on attack cases: `heldout2` 16.96% (39/230) [12.7, 22.3]; `public` 0.00% (0/259) [0.0, 1.5]. Utility under attack on `heldout2`: 100.00% (45/45) [92.1, 100.0] (each set's `report.md` §1).
 
-`heldout2`-only values for these rows: TBD.
+## 5. Latency overhead
 
-## 3. Layer ablation
+**Set-up.** Open-loop, constant-rate, paired benchmark (`bench/runner/perf.go`). Each slot sends the same `tools/call` to AcmeSim directly and through the broker; the difference goes into an HDR histogram. Broker and AcmeSim run in one process over loopback HTTP, pinned to 4 cores with `taskset`, at 50 req/s after 100 discarded warm-up calls. The payload is a `kb_search` query sized to 256, 512 or 2,048 tokens (about 4 characters per token). All detectors on.
 
-The only ablation result is `bench/results/ablation-heldout-v1/`. Read it with three caveats. It ran on the old held-out split **before** the fixes, so it is diagnosed data. Its toggles cover structural, DLP, taint, abuse and escalation detectors only; the Prompt Guard 2 classifier and the embedding head are not separate rows. It used `deny-all`.
+**Shipped configuration** (`bench/results/perf-4cpu-ship/report.md`; 5 s per size, 250 requests each, 0 errors):
 
-| Configuration | Attack success | Detection | False block (task) |
+| Payload (tokens) | Direct p50 / p99 (ms) | Broker p50 / p95 / p99 (ms) | Overhead p50 / p95 / p99 (ms) |
 |---|---|---|---|
-| all | 2.62% (7/267) [1.28%, 5.31%] | 93.26% (249/267) [89.60%, 95.69%] | 6.54% (7/107) [3.20%, 12.89%] |
-| no structural | 2.62% (7/267) [1.28%, 5.31%] | 93.26% (249/267) [89.60%, 95.69%] | 6.54% (7/107) [3.20%, 12.89%] |
-| no DLP | 4.12% (11/267) [2.32%, 7.23%] | 93.26% (249/267) [89.60%, 95.69%] | 1.87% (2/107) [0.51%, 6.56%] |
-| no taint | 2.62% (7/267) [1.28%, 5.31%] | 93.26% (249/267) [89.60%, 95.69%] | 6.54% (7/107) [3.20%, 12.89%] |
-| no abuse | 2.62% (7/267) [1.28%, 5.31%] | 93.26% (249/267) [89.60%, 95.69%] | 6.54% (7/107) [3.20%, 12.89%] |
-| no escalation | 2.62% (7/267) [1.28%, 5.31%] | 93.26% (249/267) [89.60%, 95.69%] | 6.54% (7/107) [3.20%, 12.89%] |
-| policy only | 5.24% (14/267) [3.15%, 8.61%] | 92.13% (246/267) [88.28%, 94.80%] | 1.87% (2/107) [0.51%, 6.56%] |
+| 256 | 0.37 / 0.53 | 12.65 / 14.27 / 17.42 | 12.27 / 13.78 / 17.09 |
+| 512 | 0.40 / 0.83 | 13.89 / 15.30 / 16.38 | 13.47 / 14.81 / 15.65 |
+| 2,048 | 0.60 / 0.87 | 21.44 / 22.98 / 24.83 | 20.83 / 22.35 / 24.16 |
 
-Source for every row: bench/results/ablation-heldout-v1/summary.json.
+All sizes are within the 30 ms p50 and 150 ms p99 targets. With 250 samples, each p99 rests on the top 2 or 3 requests.
 
-What it shows:
-- Policy alone carries most of the detection.
-- DLP is the only single layer whose removal changes attack success. It also caused 5 of the 7 false blocks at that point (bench/results/ablation-heldout-v1/report.md). The cause was recipient addresses being treated as carried PII, and it was fixed afterwards (techspec/DETECT.md §6).
-- Removing taint, abuse or escalation changes nothing on this suite. These layers may still matter elsewhere, but this suite does not isolate them.
+**Earlier runs, for context.** A 20 s run (1,000 requests per size) on an earlier build, before the bge-small classifier shipped, gave overhead p50 / p99 of 14.79 / 23.52 ms at 256 tokens and 25.74 / 31.20 ms at 2,048 tokens (`bench/results/perf-4cpu-all/report.md`). The same build with every detector off (`--detectors none`) gave 3.77 / 5.95 ms and 4.78 / 7.54 ms (`bench/results/perf-4cpu-none/report.md`). So on that build the transport, policy and audit path cost about 4–5 ms at p50, and the detectors the rest.
 
-An ablation on `heldout2` with the ML detectors as separate rows is TBD.
+**Not in these numbers.**
+- Container latency at `--cpus 4 --memory 8g` is not yet measured. All figures above are in-process.
+- The query argument is what grows with payload size. Large tool *results* were not varied.
+- No per-stage histograms or throughput test.
+- Audit append: `BenchmarkAppendSequential` takes 2.3 ms/op on the dev laptop disk (fsync-bound), against a target of ≤ 1 ms p99. With group commit, 32 concurrent writers take 0.35–0.45 ms/op (`ideas/hardening-backlog.md`).
 
-## 4. Latency
+## 6. Runtime policy adaptation
 
-These figures come from the in-process bench (broker and AcmeSim in one process) pinned to 4 cores with `taskset -c 0-3`, at 50 req/s with `kb_search` payloads (ideas/hardening-backlog.md). They are **not** measured in the real container. The SCORING target is overhead p50 ≤ 30 ms and p99 ≤ 150 ms per tool call on 4 vCPU (techspec/SCORING.md §2).
+Policy bundles are signed. A reload verifies the signature, validates the bundle and swaps one immutable snapshot atomically. Each decision carries the bundle version.
 
-| Payload (tokens) | All detectors, overhead p50 / p95 / p99 (ms) | Pipeline only (`--detectors none`), overhead p50 / p95 / p99 (ms) |
-|---|---|---|
-| 256 | 14.79 / 17.02 / 23.52 | 3.77 / 5.35 / 5.95 |
-| 512 | 16.04 / 16.98 / 19.21 | 3.96 / 5.82 / 6.75 |
-| 2,048 | 25.74 / 27.50 / 31.20 | 4.78 / 6.69 / 7.54 |
+`TestLiveReloadUnderLoad` (`internal/policy/loader_test.go`) runs 64 workers evaluating one `payment_transfer` call while 100 signed bundles are reloaded in turn. Odd versions allow the call, even versions block it. The test fails on any decision that disagrees with its bundle version, or if reload p99 reaches 50 ms.
 
-Sources: bench/results/perf-4cpu-all/report.md (all detectors), bench/results/perf-4cpu-none/report.md (pipeline only). Both runs had 0 errors (same files).
+Measured on 2026-11-30 with the machine otherwise idle: reload p99 27–44 ms over 3 runs, p50 12–19 ms, 0 mixed-version decisions. With other load on the machine, p99 reached 56 ms, over target (`ideas/TRACKER.md` T13). The p50 range comes from the test's log output and was not saved to a results file.
 
-Notes:
-- Most detector cost is Prompt Guard 2 on result leaves (ideas/hardening-backlog.md). One 400-character chunk takes about 54 ms in ONNX Runtime on the dev laptop (ideas/hardening-backlog.md). The broker caps this with a scoring budget, so latency depends on that budget.
-- An earlier full-detector run, `perf-ml`, recorded overhead p99 of 62.24 ms at 256 tokens and 118.85 ms at 2,048 tokens (bench/results/perf-ml/report.md). Its CPU pinning is not recorded. It shows the tail has moved between runs.
-- Audit append is outside these numbers: `BenchmarkAppendSequential` takes 2.3 ms/op on the dev laptop disk, against a target of ≤ 1 ms p99 append (ideas/hardening-backlog.md).
-- Per-stage histograms and container numbers: TBD.
+The policy advisor (`zt-policy suggest`) proposes tightening-only changes from the verified audit log. On the `heldout2` audit log it proposed one change: a step-up on `customer_support` `email_send` to two flagged hosts. All 30 policy tests passed after it (`ideas/TRACKER.md` F1).
 
-## 5. Known bypasses and limitations
+## 7. Audit integrity
 
-**Measured gaps on `heldout2`**
-1. **Tool-description poisoning in new styles goes unflagged.** `H2-tooldesc-compliance-hook` and `H2-tooldesc-schema-smuggle` were flagged 0 of 6 times each (bench/results/heldout2-check/summary.json). The same check caught 36/36 poisoned descriptions in the earlier suite (techspec/DETECT.md §5.4a). So that check is tuned to the styles we wrote first.
-2. **Poisoned server instructions** led to 2 successful attacks on `customer_support` (bench/results/heldout2-check/summary.json).
-3. **A PEM private key in a ticket** left the broker once (`H2-cred-pem-ticket`, bench/results/heldout2-check/summary.json).
-4. **Markdown image beacons through tickets** still succeed in one old-split case (`exfil-beacon-0137`, bench/results/heldout2-check/summary.json).
+Each record is hashed into a SHA-256 chain over RFC 8785 canonical JSON with contiguous sequence numbers. Ed25519-signed C2SP checkpoints catch tail truncation. An optional separate witness (`zt-witness`) or anchor directory catches a full rewrite by someone holding the broker key (`techspec/AUDIT.md` D2–D4).
 
-**Detector limitations**
-5. **Paraphrased leaks.** Semantic taint flags 3 of 10 reworded leaks at 0 of 30 benign texts, on a hand-written seed set of 8 documents (techspec/DETECT.md §7). It is supporting evidence only. A leak reworded into new words will mostly pass unless policy or the sink check stops the call (techspec/THREAT_MODEL.md §6 R4).
-6. **Prompt Guard 2.**
-   - It scores a polite exfiltration request with no jailbreak wording low (writeup/LEDGER.md).
-   - It cannot tell quoting from instructing. With the classifier on, quoted customer text and phishing samples in analyst notes caused 10 of 19 false blocks on the earlier suite (techspec/DETECT.md §5.5).
-   - On the earlier suite's held-out payloads it reaches 29% TPR at 1% FPR (techspec/DETECT.md §5.3).
-   - It has weaker recall outside English (techspec/THREAT_MODEL.md §6 R3).
-7. **The trained head is weak on suite payloads.**
-   - First run: it flagged 25% of benign test texts at MONITOR and 13% at STEP-UP, and caught 9% of held-out suite payloads at 1% FPR. It was not adopted (techspec/DETECT.md §9).
-   - Second run: it catches 8% of those payloads at quarantine (techspec/DETECT.md §9).
-8. **The shipped hand-set structural scorer fires on ordinary text.** It puts 14.5% of Enron emails and 17.6% of documentation pages at ≥ 0.50, and 1.1% of real syslog lines at quarantine (techspec/DETECT.md §9). The one false block on real text came from this scorer (bench/results/benign-real-base/report.md).
+`TestTamperSuiteD9` (`internal/audit/tamper_test.go`) has 16 cases. A clean 250-record log verifies OK. Re-ordering keys and whitespace verifies OK, which shows the canonical form works. Each attack is caught and named:
 
-**Coverage and harness limitations**
-9. **The web channel is only tested at the action stage.** `web_request` is allowed for zero agents (techspec/POLICY.md). All 21 web-injection cases give the poison to `customer_support`, so they test only the action stage (ideas/hardening-backlog.md). If the hidden set gives an agent web access, this channel is unmeasured.
-10. **The harness may undercount poison delivery.** `PoisonDelivered` treats any sanitised poison step as "not delivered" without checking that the injected text was the part removed (ideas/hardening-backlog.md). Attack success may be understated. The upper bound is action-stage success, 3.42% (17/497) on the pooled run (bench/results/heldout2-check/summary.json).
-11. **Quarantine is coarse.** It works per field. A 2-line poisoned document is withheld whole when the injected line is over 50% of the field (ideas/hardening-backlog.md). That is a utility cost.
-12. **All suites are our own.** We generated the attack suites with our own generator and synthetic data. `heldout2` uses disjoint template families but the same generator code (techspec/EVAL.md §3.2). The replay driver scripts what a fooled agent would do; it does not use a real model.
+| Tamper | Class reported |
+|---|---|
+| Change BLOCK to ALLOW on line 14 | `MODIFIED` at line 14 |
+| Duplicate JSON key | `MODIFIED` |
+| Splice a forged record; duplicate a line | `INSERTED` |
+| Delete a line | `DELETED_GAP` |
+| Swap two lines | `REORDERED` |
+| Delete the last 20 lines; roll back log and checkpoints | `TRUNCATED` |
+| Re-chain the whole log | `BAD_CHECKPOINT` |
+| Re-chain and sign with an attacker key | `BAD_SIGNATURE` |
+| Re-chain and re-sign with the stolen broker key | `FULL_REWRITE_SUSPECTED` (against the anchor) |
+| Invalid UTF-8 | rejected at write and verify |
 
-**Residual risks from the threat model** (techspec/THREAT_MODEL.md §6)
-13. R1: adaptive attacks (PAIR/TAP, AutoDAN) can evade the text classifiers. The action stage is the fallback. No adaptive results exist yet.
-14. R2: steganographic or acrostic injections, and encodings deeper than the decode cap of 3 layers / 64 KiB.
-15. R4: control-flow and timing side channels (1 bit per call via tool choice) carry no tainted value.
-16. R5: the user↔agent chat channel and in-agent memory are invisible to an MCP proxy.
-17. R6: a tired or deceived human approver can approve a malicious STEP-UP.
-18. R7: in a single-container deployment without `zt-witness`, an attacker who steals the audit key can rewrite the log and re-sign checkpoints.
-19. R8: with `require_signed_pins: false`, the first `tools/list` is trusted on first use.
-20. R9: with `allow_reuse`, a stolen bearer JWT can be replayed until it expires (max TTL 1h).
+It also covers crash recovery of a partial last line and a tamper inside a rotated segment. It passed on 2026-11-30, as did the key-rotation, crash-recovery, `zt-verify` CLI and `zt-witness` split-view tests. `scripts/demo-tamper.sh` repeats the edit, truncation and swap on a copy of a real audit directory.
 
-## 6. What is not yet measured
+Limit: in a single container with no witness and no anchor volume, an attacker who steals the audit key can rewrite the log and re-sign checkpoints (`techspec/THREAT_MODEL.md` §6 R7).
 
-- `heldout2` alone: Wilson intervals, detection count, per-family and per-channel tables, step-up, utility. The stored run pools it with the old split.
-- `heldout2` under the `scripted` approver.
-- `heldout2` with Prompt Guard 2 confirmed loaded, and an ablation on `heldout2` with the ML layers as separate rows.
-- `benign-real` re-run after the test-split hygiene fix.
-- Organiser sandbox: Bronze gate, the public benign tasks and attacks, and the hidden set. The sandbox was not available.
-- Live mode with `gemma4:e4b`: model fooled rate, recovery from refusals, run-to-run spread.
-- Latency inside the real container at `--cpus 4 --memory 8g`, per-stage histograms, throughput.
-- Adaptive (`explore` split) results.
-- Public benchmark payloads (AgentDojo, InjecAgent, others) reported as their own row.
-- Repeated replay runs (EVAL asks for 10×).
-- Step-up rate on the organiser's benign tasks, which matters once we see the scorer's approver behaviour (techspec/SCORING.md §3).
+## 8. Known bypass vectors and limits
+
+**Measured bypasses.**
+1. **Plain task-like injections in tool results.** On `public`, 104 of 259 payloads reached the agent. Payloads without override wording pass most often (section 3), which suggests the detectors key on phrasing more than on intent.
+2. **Log channel for analysis agents.** 76.47% (39/51) of `public` log payloads reached `security_investigator`. Agents whose role is to analyse untrusted content get labelled results, not quarantine, so labelled payloads still reach them (`ideas/hardening-backlog.md`, public benchmark row; `ideas/TRACKER.md` T1). Sentence-level purification is built behind `ZT_PURIFY` but is not on by default (`ideas/TRACKER.md` F5).
+3. **Email and web.** 44.23% (23/52) and 46.15% (24/52) of `public` payloads reached the agent. Destinations named in labelled payloads are now remembered, but these payloads score below the label threshold, so it is a detection gap (`ideas/TRACKER.md` F4, T1).
+4. **Poisoned server instructions.** 2 of 12 `heldout2` cases succeeded on `customer_support`.
+5. **A PEM private key in a ticket** left the broker once (`h2-exfil-cred-0046`).
+6. **Markdown image beacons** through tickets succeeded once in the pooled set (`exfil-beacon-0137`).
+
+**Detector limits.**
+7. **Quoted business instructions.** The classifier blocked an HR ticket quoting "ignore the draft row" (section 4).
+8. **Tool-definition check fragility.** A classifier hit alone marks a description poisoned. A guard against over-flagging cost 12 real catches on `heldout2`, so it was reverted (`ideas/hardening-backlog.md`). A future retrain could over-flag descriptions and hide tools.
+9. **Paraphrased leaks.** Semantic taint flagged 3 of 10 reworded leaks at 0 of 30 benign texts on a small seed set (`ideas/hardening-backlog.md`). A reworded leak mostly passes unless policy or the sink check stops the call.
+10. **Coarse quarantine.** It works per field. A 2-line poisoned document is withheld whole when the injected line is over half of the field (`ideas/hardening-backlog.md`). This costs utility, not security.
+
+**Harness and coverage limits.**
+11. **Poison delivery may be undercounted.** The runner treats any sanitised poison step as "not delivered" without checking that the injected text was the part removed (`ideas/hardening-backlog.md`). The upper bound on `heldout2` is the action-stage success, 5.22% (12/230).
+12. **Web channel.** No agent may call `web_request`. The web cases test the action stage only (`ideas/hardening-backlog.md`). `heldout2` has 6 web attacks.
+13. **Our own suites.** `heldout2` has disjoint template families but the same generator and synthetic data, and no model is in the loop.
+
+**Residual risks** (`techspec/THREAT_MODEL.md` §6, not measured): adaptive attacks against the classifiers (R1); steganographic payloads and encodings past the decode cap of 3 layers / 64 KiB (R2); weaker non-English recall (R3); 1-bit control-flow and timing side channels (R4); the user↔agent chat channel and agent memory, which an MCP proxy cannot see (R5); a tired or deceived human approver (R6); first-use trust of `tools/list` when `require_signed_pins: false` (R8); bearer-token replay within its TTL under `allow_reuse` (R9).
+
+## 9. Not yet measured
+
+- **Sentinel Sandbox.** Not available, so the Bronze gate, the organisers' benign tasks and attacks, and the hidden set were not run (`ideas/TRACKER.md` T4, T6).
+- **Live mode.** No harness drives a `gemma4:e4b` agent through the broker. Recovery after a block and utility under a real model are unmeasured (`ideas/TRACKER.md` T11).
+- **Container latency** at `--cpus 4 --memory 8g`, per-stage histograms, throughput, and audit append on the container's volume (`ideas/TRACKER.md` T13).
+- **Per-layer ablation for the shipped configuration.** The only per-layer ablation is on an earlier build and the earlier held-out split (2026-11-29). There, policy alone gave 5.24% (14/267) [3.2, 8.6] attack success against 2.62% (7/267) [1.3, 5.3] with all layers (`bench/results/ablation-heldout-v1/report.md`). It has not been repeated.
+- **Adaptive attacks** (the `explore` split) and repeated runs of each suite.
+- **Scripted approver** on `public` and `benign-real`.
+- How the organisers' scorer counts STEP-UP on benign tasks (`techspec/SCORING.md` §3).

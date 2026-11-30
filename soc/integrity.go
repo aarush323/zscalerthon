@@ -188,19 +188,6 @@ func containsString(list []string, want string) bool {
 	return false
 }
 
-// logExists is used by the CLI to give a clear error for a missing audit path.
-func logExists(path string) error {
-	if path == "" {
-		return errNoAuditPath
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	_ = f.Close()
-	return nil
-}
-
 var errNoAuditPath = &logError{"--audit is required"}
 
 type logError struct{ msg string }

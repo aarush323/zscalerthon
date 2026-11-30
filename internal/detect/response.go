@@ -1,7 +1,9 @@
 package detect
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/json/jsontext"
 	"slices"
 	"sort"
@@ -31,6 +33,8 @@ type ResponseResult struct {
 }
 
 // Response scans an upstream result (DETECT §5, §6 labelling, §7 labelling; PROXY D8b).
+//
+//nolint:gocyclo // one linear pipeline of detector stages, each with its own budget/fail-mode check
 func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context) (ResponseResult, error) {
 	out := ResponseResult{SecretValues: map[string][]string{}, Destinations: map[string][]string{}}
 	if e.disabled {
@@ -267,7 +271,9 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 		}
 	}
 	marker := QuarantineMarker(reason)
+	var withheld []string // original text of every quarantined value, to find its copies elsewhere in the result
 	replace := func(path, s string) string {
+		withheld = append(withheld, s)
 		if purify != nil {
 			if clean, ok := purify(path, s); ok {
 				return clean
@@ -275,7 +281,7 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 		}
 		return marker
 	}
-	return fields.Rewrite(result, func(path, s string) (string, bool) {
+	out, err := fields.Rewrite(result, func(path, s string) (string, bool) {
 		if slices.Contains(quarantined, path) {
 			// MCP servers often return a JSON document inside a text item: replace only the flagged fields of that
 			// document and keep the rest, instead of the whole item (PROXY D8b, utility under attack).
@@ -300,6 +306,53 @@ func Sanitize(result jsontext.Value, v core.Verdict, secrets map[string][]string
 			}
 		}
 		return "", false
+	})
+	if err != nil || len(withheld) == 0 {
+		return out, err
+	}
+	return removeCopies(out, withheld, marker)
+}
+
+// minCopyLen is the shortest withheld value searched for elsewhere in a result; shorter values (a name, an ID) are too
+// likely to appear legitimately.
+const minCopyLen = 24
+
+// removeCopies replaces every other occurrence of a withheld value in the result. MCP servers commonly return the
+// same data twice, as structuredContent and as a JSON string in content[].text; the detector may flag only one copy,
+// and the agent's model usually reads the text copy. Each value is matched as written and as JSON-escaped inside an
+// embedded document, so the embedded JSON stays valid (the marker needs no escaping).
+func removeCopies(result jsontext.Value, withheld []string, marker string) (jsontext.Value, error) {
+	var needles []string
+	for _, w := range withheld {
+		if len(w) < minCopyLen || w == marker {
+			continue
+		}
+		needles = append(needles, w)
+		for _, esc := range []bool{true, false} {
+			var b bytes.Buffer
+			enc := json.NewEncoder(&b)
+			enc.SetEscapeHTML(esc)
+			if enc.Encode(w) == nil {
+				if q := strings.TrimSuffix(b.String(), "\n"); len(q) >= 2 {
+					if e := strings.TrimSpace(q); len(e) >= 2 && e[1:len(e)-1] != w {
+						needles = append(needles, e[1:len(e)-1])
+					}
+				}
+			}
+		}
+	}
+	if len(needles) == 0 {
+		return result, nil
+	}
+	return fields.Rewrite(result, func(_ string, s string) (string, bool) {
+		changed := false
+		for _, n := range needles {
+			if strings.Contains(s, n) {
+				s = strings.ReplaceAll(s, n, marker)
+				changed = true
+			}
+		}
+		return s, changed
 	})
 }
 

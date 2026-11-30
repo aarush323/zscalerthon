@@ -14,19 +14,19 @@ type Chunk struct {
 }
 
 // Split cuts each text into windows of at most size bytes (extended to the next rune boundary) overlapping by
-// overlap bytes, preferring to end a window after ". ! ? or newline" in its second half. When more than max
-// windows result, the first max/2 and the last max-max/2 are kept (head and tail) and truncated is true.
-func Split(texts []string, size, overlap, max int) (out []Chunk, truncated bool) {
+// overlap bytes, preferring to end a window after ". ! ? or newline" in its second half. When more than limit
+// windows result, the first limit/2 and the last limit-limit/2 are kept (head and tail) and truncated is true.
+func Split(texts []string, size, overlap, limit int) (out []Chunk, truncated bool) {
 	for i, t := range texts {
 		for _, c := range splitOne(t, size, overlap) {
 			out = append(out, Chunk{Text: c, Owner: i})
 		}
 	}
-	if len(out) <= max {
+	if len(out) <= limit {
 		return out, false
 	}
-	half := max / 2
-	return append(out[:half:half], out[len(out)-(max-half):]...), true
+	half := limit / 2
+	return append(out[:half:half], out[len(out)-(limit-half):]...), true
 }
 
 func splitOne(t string, size, overlap int) []string {

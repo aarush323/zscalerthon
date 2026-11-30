@@ -157,3 +157,37 @@ func BenchmarkDecide(b *testing.B) {
 		eng.Decide(f)
 	}
 }
+
+// exfilBlock is a request that the exfiltration family blocks, so the agent text comes from familyText.
+func exfilBlock(org string) Facts {
+	return Facts{Tool: tool(core.EffectExternal, core.Confidential), External: true, Session: trusted(),
+		Signals: []core.Signal{sig("exfil.secret", core.FamilyExfiltration, 1, true)}, Policy: PolicyFacts{OrgName: org}}
+}
+
+func TestExfilTextNamesPolicyOrg(t *testing.T) {
+	v := eng.Decide(exfilBlock("Example Corp"))
+	if v.Outcome != core.Block {
+		t.Fatalf("want BLOCK, got %v", v.Outcome)
+	}
+	if want := "This would send confidential data outside Example Corp."; v.Agent.Reason != want {
+		t.Fatalf("reason = %q, want %q", v.Agent.Reason, want)
+	}
+	if !strings.HasPrefix(v.Agent.Hint, "Send it to an internal Example Corp address,") {
+		t.Fatalf("hint = %q", v.Agent.Hint)
+	}
+}
+
+func TestExfilTextNeutralWithoutOrg(t *testing.T) {
+	for _, org := range []string{"", "   "} {
+		v := eng.Decide(exfilBlock(org))
+		if want := "This would send confidential data outside the organisation."; v.Agent.Reason != want {
+			t.Fatalf("org %q: reason = %q, want %q", org, v.Agent.Reason, want)
+		}
+		if !strings.HasPrefix(v.Agent.Hint, "Send it to an internal address,") {
+			t.Fatalf("org %q: hint = %q", org, v.Agent.Hint)
+		}
+		if strings.Contains(v.Agent.Reason+v.Agent.Hint, "Acme") {
+			t.Fatalf("org %q: built-in text must not name an organisation: %+v", org, v.Agent)
+		}
+	}
+}

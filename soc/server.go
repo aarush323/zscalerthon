@@ -2,7 +2,7 @@ package soc
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +15,16 @@ import (
 )
 
 //go:embed web/index.html
+var landingHTML []byte
+
+//go:embed web/console.html
 var pageHTML []byte
+
+// assetFS holds the page's self-hosted fonts (Mona Sans, JetBrains Mono; SIL OFL 1.1) and its background plate:
+// the container has no internet, so nothing is loaded from a CDN.
+//
+//go:embed web/assets/*.woff2 web/assets/*.jpg
+var assetFS embed.FS
 
 // Options configures the dashboard process (cmd/zt-soc parses the flags).
 type Options struct {
@@ -46,7 +55,7 @@ func New(opts Options) (*Server, error) {
 	}
 	log := opts.Logger
 	if log == nil {
-		log = slog.New(slog.NewTextHandler(io.Discard, nil))
+		log = slog.New(slog.DiscardHandler)
 	}
 	return &Server{
 		store:     newStore(),
@@ -77,9 +86,11 @@ func (s *Server) Start(ctx context.Context) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", s.handlePage)
+	mux.HandleFunc("/console", s.handlePage)
 	mux.HandleFunc("/events", s.handleEvents)
 	mux.HandleFunc("/api/summary", s.handleSummary)
 	mux.HandleFunc("/api/record/", s.handleRecord)
+	mux.HandleFunc("/assets/", handleAsset)
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
@@ -108,7 +119,7 @@ func (s *Server) Run(ctx context.Context, listen string) error {
 	go func() {
 		select {
 		case <-ctx.Done():
-			shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 			defer cancel()
 			_ = srv.Shutdown(shutdownCtx)
 		case <-done:
@@ -122,8 +133,14 @@ func (s *Server) Run(ctx context.Context, listen string) error {
 	return err
 }
 
+// handlePage serves the landing page at / and the console at /console: one site, one binary.
 func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/" {
+	page := pageHTML
+	switch r.URL.Path {
+	case "/":
+		page = landingHTML
+	case "/console":
+	default:
 		http.NotFound(w, r)
 		return
 	}
@@ -135,8 +152,32 @@ func (s *Server) handlePage(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'self'")
-	_, _ = w.Write(pageHTML)
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'")
+	_, _ = w.Write(page)
+}
+
+// handleAsset serves the embedded fonts and images only (no directory listing, no other files).
+func handleAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	name := strings.TrimPrefix(r.URL.Path, "/assets/")
+	ctype := map[string]string{"woff2": "font/woff2", "jpg": "image/jpeg"}[name[strings.LastIndexByte(name, '.')+1:]]
+	if name == "" || strings.ContainsAny(name, "/\\") || ctype == "" {
+		http.NotFound(w, r)
+		return
+	}
+	b, err := assetFS.ReadFile("web/assets/" + name)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("Content-Type", ctype)
+	w.Header().Set("Cache-Control", "public, max-age=86400")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	_, _ = w.Write(b) // #nosec G705 -- embedded font bytes served as font/woff2 with nosniff, not request data
 }
 
 func (s *Server) handleSummary(w http.ResponseWriter, r *http.Request) {

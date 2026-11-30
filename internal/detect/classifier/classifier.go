@@ -21,7 +21,7 @@ type Config struct {
 	BatchSize    int    // chunks per forward pass (default 2: batching gives no speed-up on CPU, small batches let the budget stop early)
 }
 
-func (c Config) withDefaults() Config {
+func (c Config) withDefaults() Config { //nolint:unused // called from ort.go, which builds only with the ORT tag
 	if c.OnnxFilename == "" {
 		c.OnnxFilename = "model.quant.onnx"
 	}

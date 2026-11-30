@@ -222,12 +222,12 @@ func scanForStrings(t *testing.T, roots []string, banned []string) []string {
 		}
 		_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 			if err != nil || d.IsDir() {
-				return nil
+				return nil //nolint:nilerr // best-effort scan: an unreadable entry is skipped, not fatal
 			}
 			// Skip Go test files in internal/ if any? No, scan all rule/policy/source files.
 			raw, err := os.ReadFile(path)
 			if err != nil {
-				return nil
+				return nil //nolint:nilerr // best-effort scan: an unreadable file is skipped, not fatal
 			}
 			text := string(raw)
 			for _, s := range banned {

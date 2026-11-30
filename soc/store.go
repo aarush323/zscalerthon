@@ -10,7 +10,7 @@ import (
 
 const (
 	maxRecords      = 20000
-	maxFeedRows     = 100
+	maxFeedRows     = 600
 	maxTrustPoints  = 120
 	maxTrustAgents  = 12
 	maxGridAgents   = 10

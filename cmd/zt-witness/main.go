@@ -153,7 +153,7 @@ func (s *Server) HandleRequest(req audit.WitnessRequest) audit.WitnessResponse {
 }
 
 func (s *Server) appendState(seq int64, checkpoint string) error {
-	f, err := os.OpenFile(s.statePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640)
+	f, err := os.OpenFile(s.statePath, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o640) // #nosec G302 -- witnessed checkpoints are public; group-readable for verifiers
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
 		conn, err := ln.Accept()
 		if err != nil {
 			if ctx.Err() != nil {
-				return nil
+				return nil //nolint:nilerr // Accept fails because shutdown closed the listener: a clean stop, not an error
 			}
 			return err
 		}
@@ -259,22 +259,30 @@ func main() {
 		os.Exit(1)
 	}
 	_ = os.Remove(sockPath)
-	ln, err := net.Listen("unix", sockPath)
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	err = listenAndServe(ctx, srv, logger, sockPath, statePath)
+	stop()
+	if err != nil {
+		os.Exit(1)
+	}
+}
+
+// listenAndServe owns the socket so its deferred cleanup runs before main decides the exit code.
+func listenAndServe(ctx context.Context, srv *Server, logger *slog.Logger, sockPath, statePath string) error {
+	ln, err := new(net.ListenConfig).Listen(ctx, "unix", sockPath)
 	if err != nil {
 		logger.Error("listen unix socket failed", "sock", sockPath, "error", err)
-		os.Exit(1)
+		return err
 	}
 	defer func() {
 		_ = ln.Close()
 		_ = os.Remove(sockPath)
 	}()
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
-	defer stop()
-
 	logger.Info("zt-witness listening", "sock", sockPath, "state", statePath, "witnessed_size", srv.lastSize)
 	if err := srv.Serve(ctx, ln); err != nil {
 		logger.Error("witness serve error", "error", err)
-		os.Exit(1)
+		return err
 	}
+	return nil
 }

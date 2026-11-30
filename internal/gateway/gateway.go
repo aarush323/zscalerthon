@@ -169,7 +169,7 @@ func (g *Gateway) Handle(ctx context.Context, in Inbound, out Responder) {
 	defer func() {
 		if r := recover(); r != nil {
 			g.d.Log.Error("panic in pipeline", "panic", fmt.Sprint(r))
-			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "internal_error"})
+			_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "internal_error"})
 			if rc.msg.Kind == jsonrpc.KindRequest {
 				_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(jsonrpc.CodeInternalError, "internal error")), 500, nil)
 			}
@@ -239,7 +239,7 @@ func (g *Gateway) methodDenied(ctx context.Context, rc *reqCtx, out Responder) {
 		g.passthrough(ctx, rc, out, pt)
 		return
 	}
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "method_denied", MCPMethod: rc.msg.Method})
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "method_denied", MCPMethod: rc.msg.Method})
 	status := 200
 	if rc.in.HTTP && rc.era.Stateless {
 		status = 404

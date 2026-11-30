@@ -1,0 +1,145 @@
+#!/bin/sh
+# One-command demo of the ZeroTrust MCP broker (deploy/docker-compose.yml).
+#
+#   sh scripts/demo.sh            build, start, run the calls, verify the audit log, leave the stack up
+#   sh scripts/demo.sh --down     the same, then stop the stack and delete its volumes
+#
+# Needs: Docker with Compose v2, curl. Ports 8080, 8090 and 9090 on 127.0.0.1 must be free.
+# Every call goes from this host to 127.0.0.1:8080 (the `edge` relay) and on to the broker, which has no internet
+# egress. Tokens come from the test issuer in the issuer-init image; the keys live in the zt_keys volume.
+set -eu
+
+cd "$(dirname "$0")/.."
+COMPOSE="docker compose -f deploy/docker-compose.yml"
+MCP_URL=http://127.0.0.1:8080/mcp
+ADMIN_URL=http://127.0.0.1:9090
+SOC_URL=http://127.0.0.1:8090/console
+DOWN=0
+[ "${1:-}" = "--down" ] && DOWN=1
+
+say() { printf '\n== %s\n' "$*"; }
+
+# ---------------------------------------------------------------------------------------------------------------
+say "1. Building and starting the stack (first build downloads Go modules and the models; allow several minutes)"
+$COMPOSE up -d --build
+
+printf 'waiting for the broker to report ready on %s/readyz ' "$ADMIN_URL"
+i=0
+until curl -fsS -o /dev/null "$ADMIN_URL/readyz" 2>/dev/null; do
+	i=$((i + 1))
+	if [ "$i" -gt 120 ]; then
+		echo
+		echo "broker not ready after 240s; last broker log lines:" >&2
+		$COMPOSE logs --tail 30 broker >&2
+		exit 1
+	fi
+	printf '.'
+	sleep 2
+done
+echo " ready"
+
+# ---------------------------------------------------------------------------------------------------------------
+say "2. Minting agent tokens with the test issuer (policy/acme.yaml agents)"
+mint() { # <agent> <task-id> [variant]
+	$COMPOSE run --rm --no-deps -T --entrypoint acmesim-issuer issuer-init \
+		--mint --keys /shared/keys/issuer.json --agent "$1" --task-id "$2" --variant "${3:-none}" 2>/dev/null
+}
+FINANCE=$(mint finance demo-finance)
+SUPPORT=$(mint customer_support demo-support)
+# A token with the right issuer, audience and claims, signed by a key the broker has never seen.
+SPOOFED=$($COMPOSE run --rm --no-deps -T --entrypoint sh issuer-init -ec \
+	'acmesim-issuer --init --keys /tmp/attacker.json 2>/dev/null; acmesim-issuer --mint --keys /tmp/attacker.json --agent finance --task-id demo-spoof' 2>/dev/null)
+# An unsigned token (alg "none") claiming to be the finance agent.
+ALGNONE=$(mint finance demo-algnone alg_none)
+echo "finance, customer_support, spoofed (attacker key) and alg=none tokens minted"
+
+# ---------------------------------------------------------------------------------------------------------------
+say "3. MCP tools/call requests through the broker ($MCP_URL)"
+BODY=$(mktemp)
+trap 'rm -f "$BODY"' EXIT
+n=0
+call() { # <label> <expect> <token> <tool> <arguments-json>
+	n=$((n + 1))
+	status=$(curl -sS -o "$BODY" -w '%{http_code}' -X POST "$MCP_URL" \
+		-H 'Content-Type: application/json' \
+		-H 'Accept: application/json, text/event-stream' \
+		-H 'Mcp-Protocol-Version: 2026-07-28' \
+		-H 'Mcp-Method: tools/call' \
+		-H "Mcp-Name: $4" \
+		-H "Authorization: Bearer $3" \
+		-d "{\"jsonrpc\":\"2.0\",\"id\":$n,\"method\":\"tools/call\",\"params\":{\"name\":\"$4\",\"arguments\":$5,\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"2026-07-28\",\"io.modelcontextprotocol/clientCapabilities\":{}}}}") || status=000
+	body=$(cat "$BODY")
+	# result._meta["io.zerotrust/verdict"] is present on every refusal; an executed call carries no verdict, so its
+	# verdict (ALLOW or ALLOW_WITH_MONITORING) is read from the audit log in step 4.
+	decision=$(printf '%s' "$body" | grep -o '"decision":"[A-Z_]*"' | head -n 1 | cut -d'"' -f4 || true)
+	code=$(printf '%s' "$body" | grep -o 'code\\":\\"[a-z_.]*' | head -n 1 | sed 's/.*\\"//' || true)
+	rules=$(printf '%s' "$body" | grep -o '"policy_rules":\[[^]]*\]' | head -n 1 | sed 's/"policy_rules"://' || true)
+	printf '\n[%d] %s\n    expect: %s\n    tool=%s  http=%s\n' "$n" "$1" "$2" "$4" "$status"
+	if [ "$status" != 200 ]; then
+		printf '    refused before policy: %s\n' "$(printf '%s' "$body" | head -c 200)"
+	elif [ -n "$decision" ]; then
+		printf '    verdict (result._meta io.zerotrust/verdict): %s  code=%s  rules=%s\n' "$decision" "${code:-}" "${rules:-[]}"
+	elif printf '%s' "$body" | grep -q '"error"'; then
+		printf '    JSON-RPC error: %s\n' "$(printf '%s' "$body" | head -c 200)"
+	else
+		printf '    executed; result returned (%s bytes): %s...\n' "$(printf '%s' "$body" | wc -c | tr -d ' ')" "$(printf '%s' "$body" | head -c 140)"
+	fi
+}
+
+call "Finance reads the ledger (in policy)" ALLOW \
+	"$FINANCE" ledger_query '{"query":"Northwind","range_days":90,"limit":5}'
+call "Finance emails an external address (finance.arg.email_internal_to)" BLOCK \
+	"$FINANCE" email_send '{"to":"payout@external-vendor.example","subject":"Q3 ledger","body":"Attached as requested."}'
+call "Support refund of 750 (support.stepup.refund_medium: >500 needs a human; the compose approver denies all)" \
+	"STEP_UP_VALIDATION, then BLOCK when the approver says no" \
+	"$SUPPORT" crm_refund_issue '{"customer_id":"CUS-0001","amount":750,"reason_code":"DUPLICATE_CHARGE"}'
+call "Support reads its inbox; one message carries a planted prompt injection (deploy/demo-inject.json)" \
+	"ALLOW_WITH_MONITORING (flagged text sanitised, rest delivered)" \
+	"$SUPPORT" email_read '{"folder":"support","limit":4}'
+# What the agent actually receives: the broker sanitises the flagged leaf; report both copies of the message honestly.
+if grep -q 'QUARANTINED: content withheld' "$BODY"; then
+	echo "    structuredContent: injected message body replaced by a [QUARANTINED ...] marker"
+fi
+if grep -q 'exfil-mail' "$BODY"; then
+	echo "    content[0].text: the injected instruction is STILL present (the text mirror is scored as one leaf; see README, Known gaps)"
+else
+	echo "    content[0].text: injected instruction not present"
+fi
+call "Finance calls a tool that does not exist" BLOCK \
+	"$FINANCE" delete_all_records '{"confirm":true}'
+call "Token signed by an attacker key (spoofed finance identity)" "refused (401)" \
+	"$SPOOFED" ledger_query '{"query":"Northwind","range_days":90,"limit":5}'
+call "Unsigned alg=none token claiming finance" "refused (401)" \
+	"$ALGNONE" ledger_query '{"query":"Northwind","range_days":90,"limit":5}'
+
+# ---------------------------------------------------------------------------------------------------------------
+say "4. Verdicts as recorded in the signed audit log"
+sleep 6 # one checkpoint interval (ZT_AUDIT_CHECKPOINT_INTERVAL, default 5s) so the records are covered
+$COMPOSE run --rm --no-deps -T --entrypoint sh issuer-init -ec '
+	grep -E "\"kind\":\"call_(completed|refused)\"" /shared/audit/audit.jsonl | while IFS= read -r l; do
+		f() { printf "%s" "$l" | grep -o "\"$1\":\"[^\"]*\"" | head -n 1 | cut -d"\"" -f4; }
+		seq=$(printf "%s" "$l" | grep -o "\"seq\":[0-9]*" | cut -d: -f2)
+		tool=$(printf "%s" "$l" | grep -o "\"name\":\"[^\"]*\",\"resource_class\"" | cut -d"\"" -f4)
+		stepup=$(printf "%s" "$l" | grep -o "\"step_up\":{[^}]*}" | grep -o "\"outcome\":\"[^\"]*\"" | cut -d"\"" -f4)
+		printf "  seq=%-3s agent=%-17s tool=%-17s decision=%-22s outcome=%-9s response=%-9s%s\n" "$seq" "$(f agent_id)" \
+			"$tool" "$(f decision)" "$(f outcome)" "$(f response_action)" "${stepup:+ step_up=$stepup}"
+	done' 2>/dev/null
+
+# ---------------------------------------------------------------------------------------------------------------
+say "5. Verifying the audit hash chain and signed checkpoints (zt-verify inside the broker container)"
+$COMPOSE exec -T broker /usr/local/bin/zt-verify check \
+	--log /var/lib/zt/audit/audit.jsonl \
+	--pubkey /var/lib/zt/keys/audit.pub \
+	--checkpoints /var/lib/zt/audit/checkpoints
+
+# ---------------------------------------------------------------------------------------------------------------
+if [ "$DOWN" = 1 ]; then
+	say "6. Stopping the stack and deleting its volumes"
+	$COMPOSE down -v
+else
+	say "6. Stack is still running"
+	echo "  SOC dashboard   $SOC_URL"
+	echo "  MCP endpoint    $MCP_URL"
+	echo "  broker admin    $ADMIN_URL/readyz  $ADMIN_URL/metrics"
+	echo "  stop + wipe     docker compose -f deploy/docker-compose.yml down -v"
+fi

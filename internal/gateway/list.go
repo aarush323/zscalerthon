@@ -62,7 +62,7 @@ func (g *Gateway) list(ctx context.Context, rc *reqCtx, out Responder) {
 		res["ttlMs"] = jsontext.Value(`30000`)
 	}
 	clean, _, _ := jsonrpc.StripReservedMeta(marshal(res), jsonrpc.ReservedMetaPrefix)
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: strings.ReplaceAll(rc.msg.Method, "/", "_")})
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: strings.ReplaceAll(rc.msg.Method, "/", "_")})
 	_ = out.Reply(jsonrpc.Response(rc.msg.ID, clean), 200, nil)
 }
 
@@ -93,11 +93,11 @@ func (g *Gateway) filterTools(ctx context.Context, rc *reqCtx, raw jsontext.Valu
 			g.flagged.add(verdict.Dests)
 		}
 		if changed {
-			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "tool_definition_changed",
+			_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "tool_definition_changed",
 				Tool: &core.AuditTool{Name: d.Name, DefHash: pin.Hash}})
 		}
 		if pin.Poisoned && !changed {
-			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "tool_poisoned", Tool: &core.AuditTool{Name: d.Name},
+			_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "tool_poisoned", Tool: &core.AuditTool{Name: d.Name},
 				Signals: []core.Signal{{ID: "integrity.tool_poisoned", Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true,
 					Rule: "detect/tooldef", Note: strings.Join(verdict.Reasons, "; "), Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI04"}}}})
 		}
@@ -185,7 +185,7 @@ func uriAllowed(uri string, prefixes []string) bool {
 
 // unknownAgent refuses a verified token whose agent is not in the policy (PROXY D7).
 func (g *Gateway) unknownAgent(ctx context.Context, rc *reqCtx, out Responder) {
-	g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "identity_rejected",
+	_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "identity_rejected",
 		Verdict: &core.Verdict{Outcome: core.Block, Operator: core.OperatorExplanation{Summary: "agent not in policy"}}})
 	_ = out.Reply(jsonrpc.ErrorResponse(rc.msg.ID, jsonrpc.NewError(jsonrpc.CodeIdentityRejected, "identity rejected")), 401,
 		map[string]string{"WWW-Authenticate": `Bearer error="invalid_token"`})

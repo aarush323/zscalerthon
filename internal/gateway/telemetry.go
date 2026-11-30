@@ -121,13 +121,6 @@ func (g *Gateway) stage(ctx context.Context, rc *reqCtx, name string) (context.C
 	return g.d.Tracer.Start(trace.ContextWithSpan(ctx, rc.span), name, trace.WithSpanKind(kind)) // always a child of the call span
 }
 
-// callAttrs sets attributes on the tools/call span (no-op when not traced; callers pass only safe values).
-func (g *Gateway) callAttrs(rc *reqCtx, kv ...attribute.KeyValue) {
-	if rc.traced {
-		rc.span.SetAttributes(kv...)
-	}
-}
-
 // traceParent renders the W3C traceparent of the span in ctx, "" without a valid span context.
 func traceParent(ctx context.Context) string {
 	sc := trace.SpanContextFromContext(ctx)

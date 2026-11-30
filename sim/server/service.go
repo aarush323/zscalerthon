@@ -208,7 +208,7 @@ func agentHint(req *mcp.CallToolRequest) string {
 	}
 	if req.Params != nil {
 		for _, key := range []string{"agent_hint", "io.acmesim/agent", "agent"} {
-			if v, ok := req.Params.Meta.GetMeta()[key].(string); ok && v != "" {
+			if v, ok := req.Params.GetMeta()[key].(string); ok && v != "" {
 				return v
 			}
 		}

@@ -8,12 +8,12 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"github.com/aarush323/zscalerthon/internal/detect/chunk"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/detect/chunk"
 	"github.com/aarush323/zscalerthon/internal/detect/dlp"
 	"github.com/aarush323/zscalerthon/internal/detect/fields"
 	"github.com/aarush323/zscalerthon/internal/detect/normalize"

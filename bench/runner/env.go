@@ -239,6 +239,13 @@ func (h *Harness) Close() error {
 	if h.stack != nil {
 		h.stack.Close()
 	}
+	// ZT_BENCH_KEEP_AUDIT=<new dir> keeps the run's signed audit log, checkpoints and audit.pub (for the SOC
+	// dashboard and the tamper demo) instead of deleting them.
+	if keep := os.Getenv("ZT_BENCH_KEEP_AUDIT"); keep != "" {
+		if rerr := os.Rename(h.tmpDir, keep); rerr == nil {
+			return err
+		}
+	}
 	_ = os.RemoveAll(h.tmpDir)
 	return err
 }

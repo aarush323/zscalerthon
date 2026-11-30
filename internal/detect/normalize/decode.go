@@ -77,7 +77,7 @@ func decodeOnce(text string) []Decoded {
 
 // decodeRuns replaces each encoded run in text by its decoding; "" when no run decodes to printable text.
 func decodeRuns(text string, re *regexp.Regexp, dec func(string) (string, bool)) string {
-	any := false
+	decoded := false
 	res := re.ReplaceAllStringFunc(text, func(run string) string {
 		if len(run) < MinEncodedRun {
 			return run
@@ -86,10 +86,10 @@ func decodeRuns(text string, re *regexp.Regexp, dec func(string) (string, bool))
 		if !ok || !utf8.ValidString(d) || printableFrac(d) < MinPrintableFrac {
 			return run
 		}
-		any = true
+		decoded = true
 		return d
 	})
-	if !any {
+	if !decoded {
 		return ""
 	}
 	return res
@@ -117,7 +117,7 @@ func unescape(s string) string {
 		if err != nil {
 			return m
 		}
-		return string(rune(n))
+		return string(rune(n)) // #nosec G115 -- escapeSeq admits at most 4 hex digits, so n <= 0xFFFF
 	})
 }
 

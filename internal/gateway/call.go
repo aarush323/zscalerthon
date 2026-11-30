@@ -120,7 +120,7 @@ func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionVie
 	flows := rc.snap.EvaluateFlows(policy.FlowRequest{AgentID: rc.principal.AgentID, ToolName: c.p.Name,
 		CarriedClasses: req.CarriedClasses, DestinationExternal: req.External})
 	pf := decide.PolicyFacts{Static: ev.Outcome, StaticRules: ev.DeterminingRules, Flow: flows.Outcome, FlowRules: flows.DeterminingRules,
-		MaxStepUps: rc.agent.MaxStepUpsPerSession}
+		MaxStepUps: rc.agent.MaxStepUpsPerSession, OrgName: rc.snap.Org.Name}
 	if c.tool != nil {
 		pf.Impact = c.tool.ImpactOverride
 	}
@@ -258,7 +258,7 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	rc := c.rc
 	if rc.era.Stateless {
 		if err := mcp.CheckResultType("tools/call", result); err != nil {
-			g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "unexpected_result_type"})
+			_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "unexpected_result_type"})
 			return nil, withheldVerdict("integrity.unexpected_result_type"), false
 		}
 	}
@@ -344,7 +344,7 @@ func (g *Gateway) quarantine(ctx context.Context, c *call, original []byte) {
 		return
 	}
 	if _, err := g.d.Quarantine.Put(context.WithoutCancel(ctx), original); err != nil {
-		g.audit(context.WithoutCancel(ctx), c.rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "quarantine_write_failed"})
+		_ = g.audit(context.WithoutCancel(ctx), c.rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "quarantine_write_failed"})
 	}
 }
 

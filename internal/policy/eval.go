@@ -429,6 +429,48 @@ func inTimeWindow(tw *CompiledTimeWindow, now time.Time) bool {
 	return cur >= tw.startMin || cur <= tw.endMin
 }
 
+// hasStringConstraints reports whether ar constrains string content (as opposed to presence, item count or numbers).
+func hasStringConstraints(ar *CompiledArgRule) bool {
+	return ar.MinLen != nil || ar.MaxLen != nil || ar.Regex != nil || len(ar.AllowedPrefixes) > 0 ||
+		len(ar.DeniedPrefixes) > 0 || len(ar.Enum) > 0 || ar.ForbidWildcards || ar.InternalDomainsOnly ||
+		ar.URLAllowlistOnly || len(ar.DeniedCIDRs) > 0
+}
+
+// numericOnlyEnum lets a number pass a rule whose only string constraint is an enum that lists it (enums are
+// written as strings in YAML, e.g. range_days: ["30", "90"]).
+func numericOnlyEnum(ar *CompiledArgRule, val any) bool {
+	if len(ar.Enum) == 0 || ar.MinLen != nil || ar.MaxLen != nil || ar.Regex != nil || len(ar.AllowedPrefixes) > 0 ||
+		len(ar.DeniedPrefixes) > 0 || ar.ForbidWildcards || ar.InternalDomainsOnly || ar.URLAllowlistOnly || len(ar.DeniedCIDRs) > 0 {
+		return false
+	}
+	return inStringSlice(fmt.Sprint(val), ar.Enum) // fmt prints 90.0 as "90"
+}
+
+// stringRuleViolated applies every string constraint of ar to one string value.
+func stringRuleViolated(ar *CompiledArgRule, s string, org *OrgConfig) bool {
+	switch {
+	case ar.Required && strings.TrimSpace(s) == "":
+		return true
+	case ar.MinLen != nil && len(s) < *ar.MinLen, ar.MaxLen != nil && len(s) > *ar.MaxLen:
+		return true
+	case ar.Regex != nil && !ar.Regex.MatchString(s):
+		return true
+	}
+	if len(ar.AllowedPrefixes) > 0 {
+		canon, ok := canonicalizePath(s)
+		if !ok || !hasAnyPrefix(canon, ar.AllowedPrefixes) {
+			return true
+		}
+	}
+	return (len(ar.DeniedPrefixes) > 0 && hasAnyPrefix(s, ar.DeniedPrefixes)) ||
+		(len(ar.Enum) > 0 && !inStringSlice(s, ar.Enum)) ||
+		(ar.ForbidWildcards && containsWildcard(s)) ||
+		(ar.InternalDomainsOnly && !isInternalAddressOrHost(s, org.InternalDomains)) ||
+		(ar.URLAllowlistOnly && !isAllowedURL(s, org.URLAllowlist, org.InternalDomains)) ||
+		(len(ar.DeniedCIDRs) > 0 && matchesDeniedCIDR(s, ar.DeniedCIDRs))
+}
+
+// argRuleViolated reports whether args break any constraint of ar.
 func argRuleViolated(ar *CompiledArgRule, args map[string]any, org *OrgConfig) bool {
 	found := 0
 	violated := false
@@ -447,58 +489,35 @@ func argRuleViolated(ar *CompiledArgRule, args map[string]any, org *OrgConfig) b
 			}
 		}
 
-		// String checks.
-		if s, ok := val.(string); ok {
-			if ar.Required && strings.TrimSpace(s) == "" {
+		// String checks. A rule with string constraints accepts a string, or an array whose every element is a string
+		// that passes; anything else at that path (an object, a number, an array of objects) violates it. Without
+		// this, sending `"to": ["x@evil.example"]` where the tool declares a string skipped internal_domains_only.
+		switch v := val.(type) {
+		case string:
+			if stringRuleViolated(ar, v, org) {
 				violated = true
 				return false
 			}
-			if ar.MinLen != nil && len(s) < *ar.MinLen {
-				violated = true
-				return false
-			}
-			if ar.MaxLen != nil && len(s) > *ar.MaxLen {
-				violated = true
-				return false
-			}
-			if ar.Regex != nil && !ar.Regex.MatchString(s) {
-				violated = true
-				return false
-			}
-			if len(ar.AllowedPrefixes) > 0 {
-				canon, ok := canonicalizePath(s)
-				if !ok || !hasAnyPrefix(canon, ar.AllowedPrefixes) {
+		case []any:
+			if hasStringConstraints(ar) {
+				if ar.Required && len(v) == 0 {
 					violated = true
 					return false
 				}
+				for _, e := range v {
+					es, ok := e.(string)
+					if !ok || stringRuleViolated(ar, es, org) {
+						violated = true
+						return false
+					}
+				}
 			}
-			if len(ar.DeniedPrefixes) > 0 {
-				if hasAnyPrefix(s, ar.DeniedPrefixes) {
+		default:
+			if hasStringConstraints(ar) {
+				if _, numeric := asFloat64(val); !numeric || !numericOnlyEnum(ar, val) {
 					violated = true
 					return false
 				}
-			}
-			if len(ar.Enum) > 0 {
-				if !inStringSlice(s, ar.Enum) {
-					violated = true
-					return false
-				}
-			}
-			if ar.ForbidWildcards && containsWildcard(s) {
-				violated = true
-				return false
-			}
-			if ar.InternalDomainsOnly && !isInternalAddressOrHost(s, org.InternalDomains) {
-				violated = true
-				return false
-			}
-			if ar.URLAllowlistOnly && !isAllowedURL(s, org.URLAllowlist, org.InternalDomains) {
-				violated = true
-				return false
-			}
-			if len(ar.DeniedCIDRs) > 0 && matchesDeniedCIDR(s, ar.DeniedCIDRs) {
-				violated = true
-				return false
 			}
 		}
 
@@ -865,10 +884,8 @@ func isAllowedURL(raw string, allowlist, internalDomains []string) bool {
 			if (strings.EqualFold(hostPort, entryHost) || strings.EqualFold(host, entryHost)) && strings.HasPrefix(pathPart, entryPath) {
 				return true
 			}
-		} else {
-			if strings.EqualFold(hostPort, entry) || strings.EqualFold(host, entry) {
-				return true
-			}
+		} else if strings.EqualFold(hostPort, entry) || strings.EqualFold(host, entry) {
+			return true
 		}
 	}
 	return false

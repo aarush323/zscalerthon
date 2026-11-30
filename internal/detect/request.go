@@ -202,15 +202,15 @@ const (
 	semOutboundChunks = 16 // per call
 )
 
-// semanticChunks windows the texts of at least semMinChars and keeps at most max windows (head and tail).
-func semanticChunks(texts []string, max int) []string {
+// semanticChunks windows the texts of at least semMinChars and keeps at most limit windows (head and tail).
+func semanticChunks(texts []string, limit int) []string {
 	var long []string
 	for _, t := range texts {
 		if len(t) >= semMinChars {
 			long = append(long, t)
 		}
 	}
-	cs, _ := chunk.Split(long, semWindow, semOverlap, max)
+	cs, _ := chunk.Split(long, semWindow, semOverlap, limit)
 	out := make([]string, 0, len(cs))
 	for _, c := range cs {
 		if len(c.Text) >= semMinChars || len(cs) == 1 {

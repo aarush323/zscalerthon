@@ -268,7 +268,7 @@ func TestTracedCall(t *testing.T) {
 
 	attrs := map[string]string{}
 	for _, kv := range root.Attributes() {
-		attrs[string(kv.Key)] = kv.Value.Emit()
+		attrs[string(kv.Key)] = kv.Value.String()
 	}
 	want := map[string]string{"mcp.method.name": "tools/call", "gen_ai.tool.name": "kb_search", "zt.agent.id": "finance", "zt.decision": "ALLOW",
 		"zt.outcome": "executed", "zt.broker.id": "tt"}
@@ -301,12 +301,12 @@ func TestTracedCall(t *testing.T) {
 			if !allowed[string(kv.Key)] {
 				t.Errorf("span %s has unexpected attribute %s", s.Name(), kv.Key)
 			}
-			texts = append(texts, kv.Value.Emit())
+			texts = append(texts, kv.Value.String())
 		}
 		for _, e := range s.Events() {
 			texts = append(texts, e.Name)
 			for _, kv := range e.Attributes {
-				texts = append(texts, kv.Value.Emit())
+				texts = append(texts, kv.Value.String())
 			}
 		}
 		for _, text := range texts {

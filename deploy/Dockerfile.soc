@@ -1,0 +1,17 @@
+# syntax=docker/dockerfile:1.7
+# Read-only SOC dashboard image (techspec/SOC.md): tails the broker's signed audit log and scrapes /metrics.
+# Pure Go, no cgo, no models. Build: docker build -f deploy/Dockerfile.soc -t zt-soc .
+
+FROM golang:1.27-bookworm AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -trimpath -buildvcs=false -ldflags='-s -w' -o /out/zt-soc ./cmd/zt-soc
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/zt-soc /usr/local/bin/zt-soc
+COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
+USER 65532:65532
+EXPOSE 8090
+ENTRYPOINT ["/usr/local/bin/zt-soc"]

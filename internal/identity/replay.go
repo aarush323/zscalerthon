@@ -28,13 +28,13 @@ type ReplayStore struct {
 	entries map[replayKey]time.Time
 }
 
-// NewReplayStore returns a bounded replay store. If max <= 0, DefaultReplayCap is used.
-func NewReplayStore(max int) *ReplayStore {
-	if max <= 0 {
-		max = DefaultReplayCap
+// NewReplayStore returns a bounded replay store. If capacity <= 0, DefaultReplayCap is used.
+func NewReplayStore(capacity int) *ReplayStore {
+	if capacity <= 0 {
+		capacity = DefaultReplayCap
 	}
 	return &ReplayStore{
-		max:     max,
+		max:     capacity,
 		entries: make(map[replayKey]time.Time),
 	}
 }
