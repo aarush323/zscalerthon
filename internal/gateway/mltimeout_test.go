@@ -23,6 +23,16 @@ func longResult() string {
 	return `{"content":[{"type":"text","text":"` + strings.Repeat("ledger row with a clean narrative sentence. ", 20) + `"}]}`
 }
 
+// Since TM-25 a tool must be pinned (seen in tools/list) before it can be called, so these tests publish the
+// definitions they call.
+const ticketUpdateDef = `{"name":"ticket_update","description":"Update a support ticket.","inputSchema":{"type":"object","properties":{"ticket_id":{"type":"string"},"body":{"type":"string"}}}}`
+const emailSendDef = `{"name":"email_send","description":"Send an email.","inputSchema":{"type":"object","properties":{"to":{"type":"string"},"subject":{"type":"string"},"body":{"type":"string"}}}}`
+
+func pinMLTools(f *fixture, sid string) {
+	f.upstreamAnswers(`{"tools":[` + ledgerDef + `,` + ticketUpdateDef + `,` + emailSendDef + `]}`)
+	f.request("tok", sid, "tools/list", `{}`)
+}
+
 // mlTimeoutFixture is a fixture whose engine has a classifier that always fails.
 func mlTimeoutFixture(t *testing.T, tokens map[string]string) *fixture {
 	t.Helper()
@@ -40,6 +50,7 @@ func mlTimeoutFixture(t *testing.T, tokens map[string]string) *fixture {
 func TestMLTimeoutWithholdsResultForWriteEffect(t *testing.T) {
 	f := mlTimeoutFixture(t, map[string]string{"tok": "customer_support"})
 	sid := startSession(t, f)
+	pinMLTools(f, sid)
 	// ticket_update is a write tool for customer_support; its result is refused when the ML layer could not score it.
 	f.upstreamAnswers(longResult())
 	out := f.call("tok", sid, "ticket_update", `{"ticket_id":"SUP-1234","body":"status update"}`)
@@ -74,6 +85,7 @@ func TestMLTimeoutWithholdsResultForWriteEffect(t *testing.T) {
 func TestMLTimeoutKeepsReadResultWithMonitor(t *testing.T) {
 	f := mlTimeoutFixture(t, map[string]string{"tok": "finance"})
 	sid := startSession(t, f)
+	pinMLTools(f, sid)
 	// ledger_query is a read; its benign result must be delivered despite the classifier timeout.
 	f.upstreamAnswers(longResult())
 	out := f.call("tok", sid, "ledger_query", `{"query":"Globex","range_days":30,"limit":5}`)
@@ -103,6 +115,7 @@ func TestMLTimeoutKeepsReadResultWithMonitor(t *testing.T) {
 func TestMLTimeoutWithholdsResultForExternalEffect(t *testing.T) {
 	f := mlTimeoutFixture(t, map[string]string{"tok": "finance"})
 	sid := startSession(t, f)
+	pinMLTools(f, sid)
 	// email_send is external; its result (here a clean-looking text) is refused after an ML timeout.
 	f.upstreamAnswers(longResult())
 	out := f.call("tok", sid, "email_send", `{"to":"cfo@acme-global.internal","subject":"q3","body":"numbers attached"}`)
@@ -132,6 +145,7 @@ func TestFairQueueRefusalWithholdsForWrite(t *testing.T) {
 	}
 	defer qRelease()
 	sid := startSession(t, f)
+	pinMLTools(f, sid)
 	f.upstreamAnswers(longResult())
 	out := f.call("tok", sid, "ticket_update", `{"ticket_id":"SUP-1234","body":"status update"}`)
 	if out.replyError() != 0 {
