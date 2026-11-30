@@ -11,20 +11,23 @@ import (
 	"github.com/aarush323/zscalerthon/internal/policy"
 )
 
-// PinnedTool is one tool definition as first seen (PROXY D10).
+// PinnedTool is one tool definition as pinned (PROXY D10). The registry only ever hands out a copy made under its
+// lock, so callers on many goroutines can read it without a race while another goroutine observes a new definition.
 type PinnedTool struct {
 	Name   string // name the upstream uses
 	Server string // broker label for the upstream (Deps.UpstreamLabel)
 	Alias  string // broker-facing name: the approved pin's alias, else Name
 	Def    jsontext.Value
 	Hash   string // SHA-256 of Def, canonical (internal/pin): the definition the broker trusts
-	// pending is the newest definition seen upstream when it differs from the trusted one: a rug pull candidate.
-	// It becomes the trusted definition only through a signed pin (TM-25).
-	pending     jsontext.Value
-	pendingHash string
+	// candidateHash is the hash of the newest definition seen upstream when it differs from Hash (a rug-pull
+	// candidate); it is Hash otherwise. It becomes the trusted definition only through a signed pin (TM-25).
+	candidateHash string
+	// candidateDef is the candidate's body, kept so a signed approval can adopt it. It is never handed out: only the
+	// trusted Def leaves the registry.
+	candidateDef jsontext.Value
 	// Poisoned is set when the description, title or schema text scanned as instructions (tool poisoning).
 	Poisoned bool
-	// Changed is set while a pending definition differs from the pinned one and no signed approval covers it. A
+	// Changed is set while a candidate definition differs from the pinned one and no signed approval covers it. A
 	// signed `pins:` entry for the new hash clears it on the next request (TM-25 re-approval).
 	Changed bool
 	// Collision is set when two upstreams publish the same broker-facing name and no signed alias resolves them
@@ -34,12 +37,21 @@ type PinnedTool struct {
 	Icons []string
 }
 
-// candidateHash is the hash of the newest definition seen upstream.
-func (t *PinnedTool) candidateHash() string {
-	if t.pendingHash != "" {
-		return t.pendingHash
+// snapshot returns a copy safe to read outside the registry lock. The slice is cloned so a later observation cannot
+// rewrite the Icons a caller is reading.
+func (t *PinnedTool) snapshot() *PinnedTool {
+	c := *t
+	c.Icons = slices.Clone(t.Icons)
+	c.candidateDef = nil
+	return &c
+}
+
+// adopt promotes the candidate whose hash the signed bundle approved (called under the registry lock).
+func (t *PinnedTool) adopt(hash string) {
+	if t.candidateHash == hash && t.candidateDef != nil {
+		t.Def, t.Hash = t.candidateDef, hash
 	}
-	return t.Hash
+	t.candidateDef = nil
 }
 
 // signal returns the Hard integrity signal that describes why a pin is not usable, or "" when it is usable. The
@@ -65,7 +77,7 @@ func (t *PinnedTool) signal(snap *policy.Snapshot) (core.SignalID, string) {
 	if snap != nil {
 		pins, require = snap.Pins, snap.Global.RequireSignedPins
 	}
-	switch d, _ := pins.Decide(t.Name, t.Server, t.Alias, t.candidateHash()); d {
+	switch d, _ := pins.Decide(t.Name, t.Server, t.Alias, t.candidateHash); d {
 	case policy.PinApproved:
 		return "", ""
 	case policy.PinAmbiguous:
@@ -76,7 +88,7 @@ func (t *PinnedTool) signal(snap *policy.Snapshot) (core.SignalID, string) {
 	if snap != nil {
 		// `tools.<name>.pin_sha256` is the catalogue-level pin (POLICY §2.2). It is read under the upstream name, so
 		// a per-server alias keeps the catalogue facts and the catalogue pin.
-		if spec, ok := snap.Tool(t.Name); ok && spec.PinSHA256 != "" && spec.PinSHA256 != t.candidateHash() {
+		if spec, ok := snap.Tool(t.Name); ok && spec.PinSHA256 != "" && spec.PinSHA256 != t.candidateHash {
 			return "integrity.pin_mismatch", "policy pin_sha256 names a different definition"
 		}
 	}
@@ -125,29 +137,26 @@ func (p *PinSet) Empty() bool {
 	return len(p.entries) == 0
 }
 
-// Tool returns the pinned entry for a broker-facing name. With two upstreams publishing the same name the first
-// entry is ambiguous, so both entries carry Collision and neither is usable (fail closed, deterministic).
+// Tool returns a copy of the pinned entry for a broker-facing name. With two upstreams publishing the same name the
+// first entry is ambiguous, so both entries carry Collision and neither is usable (fail closed, deterministic).
 func (p *PinSet) Tool(name string) (*PinnedTool, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	list := p.entries[name]
-	switch len(list) {
-	case 0:
+	if len(list) == 0 {
 		return nil, false
-	case 1:
-		return list[0], true
 	}
-	return list[0], true
+	return list[0].snapshot(), true
 }
 
-// ToolFrom returns the pinned entry for an exact (server, upstream name) pair.
+// ToolFrom returns a copy of the pinned entry for an exact (server, upstream name) pair.
 func (p *PinSet) ToolFrom(server, name string) (*PinnedTool, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for _, list := range p.entries {
 		for _, t := range list {
 			if t.Server == server && t.Name == name {
-				return t, true
+				return t.snapshot(), true
 			}
 		}
 	}
@@ -203,33 +212,33 @@ func (p *PinSet) Observe(server, name, alias string, def jsontext.Value, poisone
 		approved = snap.Pins.Approved(name, server, alias, h)
 	}
 	if cur == nil {
-		cur = &PinnedTool{Name: name, Server: server, Alias: alias, Def: def, Hash: h, Poisoned: poisoned, Icons: icons}
+		cur = &PinnedTool{Name: name, Server: server, Alias: alias, Def: def, Hash: h, candidateHash: h, Poisoned: poisoned, Icons: icons}
 		p.entries[alias] = append(list, cur)
 		p.markCollisionsLocked(alias, snap)
 		if len(list) > 0 && cur.Collision {
-			return cur, pinCollided
+			return cur.snapshot(), pinCollided
 		}
-		return cur, pinStable
+		return cur.snapshot(), pinStable
 	}
 	event := pinStable
 	switch {
 	case cur.Hash != h:
 		// The definition moved. It is adopted only when a signed pin names the new hash; otherwise it is held as a
 		// candidate and the trusted definition stays what the schema and the audit record name (TM-25).
-		cur.pending, cur.pendingHash = def, h
+		cur.candidateHash, cur.candidateDef = h, def
 		if approved {
 			cur.Changed = false
 			cur.Def, cur.Hash = def, h
-			cur.pending, cur.pendingHash = nil, ""
+			cur.candidateDef = nil
 			event = pinRepinned
 		} else {
 			cur.Changed = true
 			event = pinRugPull
 		}
 	default:
-		// The upstream serves the trusted definition again. A pending candidate is dropped, but the Changed flag is
-		// sticky: a rug pull that reverts must not silently re-enable the tool (a signed pin is the re-approval).
-		cur.pending, cur.pendingHash = nil, ""
+		// The upstream serves the trusted definition again: the candidate is dropped. The Changed flag is sticky, so a
+		// rug pull that reverts does not silently re-enable the tool (a signed pin is the re-approval).
+		cur.candidateHash, cur.candidateDef = h, nil
 	}
 	if cur.Poisoned != poisoned {
 		cur.Poisoned = poisoned
@@ -237,16 +246,18 @@ func (p *PinSet) Observe(server, name, alias string, def jsontext.Value, poisone
 	cur.Icons = icons
 	p.markCollisionsLocked(alias, snap)
 	if cur.Collision && event != pinRepinned {
-		return cur, pinCollided
+		return cur.snapshot(), pinCollided
 	}
-	return cur, event
+	return cur.snapshot(), event
 }
 
 // markCollisionsLocked flags every entry of an alias when more than one upstream publishes it, with one exception:
 // a signed per-server pin that names exactly one of them resolves the collision, so that entry stays usable and the
-// others stay blocked (fail closed, deterministic, PROXY D10, THREAT_MODEL TM-25).
+// others stay blocked. Entries are ordered by server label so the outcome does not depend on observation order (fail
+// closed, deterministic, PROXY D10, THREAT_MODEL TM-25).
 func (p *PinSet) markCollisionsLocked(alias string, snap *policy.Snapshot) {
-	list := p.entries[alias]
+	list := slices.Clone(p.entries[alias])
+	slices.SortFunc(list, func(a, b *PinnedTool) int { return strings.Compare(a.Server, b.Server) })
 	servers := map[string]bool{}
 	for _, t := range list {
 		servers[t.Server] = true
@@ -260,7 +271,7 @@ func (p *PinSet) markCollisionsLocked(alias string, snap *policy.Snapshot) {
 	var approved []*PinnedTool
 	if snap != nil {
 		for _, t := range list {
-			if snap.Pins.Approved(t.Name, t.Server, t.Alias, t.candidateHash()) {
+			if snap.Pins.Approved(t.Name, t.Server, t.Alias, t.candidateHash) {
 				approved = append(approved, t)
 			}
 		}
@@ -290,15 +301,14 @@ func (p *PinSet) Reinspect(snap *policy.Snapshot) []*PinnedTool {
 			if !t.Changed || t.Collision || t.Poisoned {
 				continue
 			}
-			if snap == nil || !snap.Pins.Approved(t.Name, t.Server, t.Alias, t.candidateHash()) {
+			if snap == nil || !snap.Pins.Approved(t.Name, t.Server, t.Alias, t.candidateHash) {
 				continue
 			}
 			t.Changed = false
-			if t.pendingHash != "" && t.pendingHash != t.Hash {
-				t.Def, t.Hash = t.pending, t.pendingHash // the signed bundle approves the candidate: adopt it
+			if t.candidateHash != t.Hash {
+				t.adopt(t.candidateHash) // the signed bundle approves the candidate: adopt it
 			}
-			t.pending, t.pendingHash = nil, ""
-			out = append(out, t)
+			out = append(out, t.snapshot())
 		}
 	}
 	return out

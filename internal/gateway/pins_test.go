@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/aarush323/zscalerthon/internal/core"
@@ -520,4 +521,79 @@ func hasSignalKind(ins []core.AuditInput, id string) bool {
 		}
 	}
 	return false
+}
+
+// TestPinSetConcurrentObserveAndDecide is the data-race and liveness check for the pin registry: many goroutines
+// observe the same definitions while others read the decision, and a signed re-approval lands in the middle.
+func TestPinSetConcurrentObserveAndDecide(t *testing.T) {
+	f := newFixture(t, map[string]string{"tok": "finance"})
+	approved := snapshotWith(t, f, policy.PinsYAML{Tools: []policy.PinYAML{{Tool: "ledger_query", SHA256: hashOf(t, ledgerPoisonedDef)}}}, false)
+	defs := []string{ledgerDef, ledgerPoisonedDef}
+	f.pins.Observe("acme", "ledger_query", "", jsontext.Value(ledgerDef), false, nil, approved) // pin before the readers start
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			for n := 0; n < 200; n++ {
+				p, _ := f.pins.Observe("acme", "ledger_query", "", jsontext.Value(defs[(i+n)%2]), false, nil, approved)
+				if p == nil {
+					t.Error("Observe returned nil")
+					return
+				}
+			}
+		}(i)
+	}
+	for i := 0; i < 4; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for n := 0; n < 200; n++ {
+				p, ok := f.pins.Tool("ledger_query")
+				if !ok {
+					t.Error("pinned tool disappeared")
+					return
+				}
+				_ = p.Usable(approved)
+				_ = f.pins.Reinspect(approved)
+				_ = f.pins.Names()
+			}
+		}()
+	}
+	wg.Wait()
+	// Whatever order the observations landed in, a definition approved by the signed bundle is never left blocked
+	// once it is the newest one seen.
+	f.pins.Observe("acme", "ledger_query", "", jsontext.Value(ledgerPoisonedDef), false, nil, approved)
+	p, _ := f.pins.Tool("ledger_query")
+	if !p.Usable(approved) {
+		id, why := p.signal(approved)
+		t.Fatalf("an approved definition is blocked after the concurrency run: %s (%s)", id, why)
+	}
+}
+
+// TestPinDecisionUsesTheLiveSnapshot: the block is computed against the snapshot of the call, so a reload that names
+// the new hash takes effect on the very next call even though the pin itself was flagged earlier (TM-25).
+func TestPinDecisionUsesTheLiveSnapshot(t *testing.T) {
+	f := newFixture(t, map[string]string{"tok": "finance"})
+	sid := f.handshake(t, "tok", "client-1")
+	f.upstreamAnswers(`{"tools":[` + ledgerDef + `]}`)
+	f.request("tok", sid, "tools/list", `{}`)
+	f.upstreamAnswers(`{"tools":[` + ledgerPoisonedDef + `]}`)
+	f.request("tok", sid, "tools/list", `{}`)
+	p, _ := f.pins.Tool("ledger_query")
+	if !p.Changed {
+		t.Fatal("the changed definition was not flagged")
+	}
+	if p.Usable(f.store().Current()) {
+		t.Fatal("a changed definition is usable under the unchanged bundle")
+	}
+	// The same PinnedTool, read under a snapshot that approves the new hash, is usable: the decision is not cached.
+	approve := snapshotWith(t, f, policy.PinsYAML{Tools: []policy.PinYAML{{Tool: "ledger_query", SHA256: p.candidateHash}}}, false)
+	if !p.Usable(approve) {
+		id, why := p.signal(approve)
+		t.Fatalf("the approving snapshot did not clear the block: %s (%s)", id, why)
+	}
+	if p.Hash != hashOf(t, ledgerDef) {
+		t.Fatal("reading the decision under another snapshot mutated the pinned definition")
+	}
 }

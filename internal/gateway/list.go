@@ -123,7 +123,7 @@ func (g *Gateway) filterTools(ctx context.Context, rc *reqCtx, raw jsontext.Valu
 					Rule: "pins/collision", Note: "two upstreams publish this tool name and no signed alias resolves them"}}})
 		case pinRugPull:
 			_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "tool_definition_changed",
-				Tool: &core.AuditTool{Name: p.Name, DefHash: p.candidateHash()},
+				Tool: &core.AuditTool{Name: p.Name, DefHash: p.candidateHash},
 				Signals: []core.Signal{{ID: "integrity.tool_changed", Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true,
 					Rule: "pins/" + p.Hash, Note: "definition changed and no signed pin names the new hash"}}})
 		case pinRepinned:
