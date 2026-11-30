@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
 	"strings"
 
@@ -50,9 +51,23 @@ func (g *Gateway) protocol(ctx context.Context, rc *reqCtx, out Responder) bool 
 	if err != nil {
 		return g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidParams, "malformed _meta", 400)
 	}
+	if hasTaskParam(rc.msg.Params) {
+		// The broker strips the tasks capability both ways, so no client may ask for a task (PROXY D5,
+		// THREAT_MODEL TM-28): a params.task is refused here and never reaches an upstream that was told the
+		// client has no tasks.
+		_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "task_param_rejected"})
+		return g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidParams, "the tasks extension is not supported", 400)
+	}
 	key := streamKey(rc.in)
 	switch {
 	case rc.msg.Method == "initialize":
+		if err := checkSessionID(rc.in.SessionID); err != nil {
+			return g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidParams, err.Error(), 400)
+		}
+		if _, ok := g.lookupSession(key); ok {
+			// A second initialize that carries a live session ID is not a new handshake (PROXY D15).
+			return g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidRequest, "session is already initialized", 400)
+		}
 		v, err := initializeVersion(rc.msg.Params)
 		if err != nil {
 			return g.protocolError(ctx, rc, out, jsonrpc.CodeInvalidParams, err.Error(), 400)
@@ -117,15 +132,44 @@ func (g *Gateway) protocolError(ctx context.Context, rc *reqCtx, out Responder, 
 	return false
 }
 
-func (g *Gateway) lookupSession(key string) (*sessionInfo, bool) {
-	v, ok := g.sessions.Load(key)
-	if !ok {
-		return nil, false
+// hasTaskParam reports whether params carries a `task` member (the MCP tasks extension, PROXY D5). The broker
+// never offers tasks, so a request with one is a bypass attempt, not something to relay.
+func hasTaskParam(params jsontext.Value) bool {
+	if len(params) == 0 || params.Kind() != '{' {
+		return false
 	}
-	return v.(*sessionInfo), true
+	var p map[string]jsontext.Value
+	if unmarshal(params, &p) != nil {
+		return false
+	}
+	v, ok := p["task"]
+	return ok && string(v) != "null"
+}
+
+func (g *Gateway) lookupSession(key string) (*sessionInfo, bool) {
+	return g.sessions.get(key)
 }
 
 var errNoVersion = errors.New("initialize params need a protocolVersion string")
+
+// errBadSessionID is returned for an Mcp-Session-Id that is not visible ASCII or is longer than the cap.
+var errBadSessionID = errors.New("Mcp-Session-Id must be visible ASCII of at most 256 bytes")
+
+// checkSessionID bounds a client-supplied Mcp-Session-Id (PROXY D15): visible ASCII only, at most 256 bytes.
+func checkSessionID(id string) error {
+	if id == "" {
+		return nil
+	}
+	if len(id) > 256 {
+		return errBadSessionID
+	}
+	for i := 0; i < len(id); i++ {
+		if c := id[i]; c < 0x21 || c > 0x7e {
+			return errBadSessionID
+		}
+	}
+	return nil
+}
 
 func initializeVersion(params []byte) (string, error) {
 	var p struct {

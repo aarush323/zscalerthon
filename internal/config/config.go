@@ -26,8 +26,11 @@ type Proxy struct {
 	UpstreamEnvPass    []string
 	UpstreamTokenPath  string
 	CallTimeout        time.Duration
-	MaxInflight        int // ZT_MAX_INFLIGHT: tool calls in flight across all agents (THREAT_MODEL TM-31)
-	MaxInflightAgent   int // ZT_MAX_INFLIGHT_PER_AGENT
+	MaxInflight        int           // ZT_MAX_INFLIGHT: tool calls in flight across all agents (THREAT_MODEL TM-31)
+	MaxInflightAgent   int           // ZT_MAX_INFLIGHT_PER_AGENT
+	MaxSessions        int           // ZT_MAX_SESSIONS: downstream Mcp-Session-Id entries (THREAT_MODEL TM-33)
+	MaxSessionsAgent   int           // ZT_MAX_SESSIONS_PER_AGENT
+	SessionIdleTTL     time.Duration // ZT_SESSION_IDLE_TTL
 	QuarantineDir      string
 	QuarantineMaxBytes int64
 	ShutdownGrace      time.Duration
@@ -131,6 +134,9 @@ func Load(get Lookup) (*Config, error) {
 	p.CallTimeout = r.dur("ZT_CALL_TIMEOUT", 28*time.Second)
 	p.MaxInflight = int(r.int64("ZT_MAX_INFLIGHT", 256))
 	p.MaxInflightAgent = int(r.int64("ZT_MAX_INFLIGHT_PER_AGENT", 32))
+	p.MaxSessions = int(r.int64("ZT_MAX_SESSIONS", 1024))
+	p.MaxSessionsAgent = int(r.int64("ZT_MAX_SESSIONS_PER_AGENT", 16))
+	p.SessionIdleTTL = r.dur("ZT_SESSION_IDLE_TTL", 30*time.Minute)
 	p.QuarantineDir = r.str("ZT_QUARANTINE_DIR", "/var/lib/zt/quarantine")
 	p.QuarantineMaxBytes = r.int64("ZT_QUARANTINE_MAX_BYTES", 256<<20)
 	p.ShutdownGrace = r.dur("ZT_SHUTDOWN_GRACE", 10*time.Second)
@@ -324,6 +330,15 @@ func (r *reader) check(c *Config) {
 	}
 	if p.CallTimeout <= 0 || p.CallTimeout > 29*time.Second {
 		r.errs = append(r.errs, errors.New("ZT_CALL_TIMEOUT must be between 1ns and 29s (the sandbox allows 30s per call)"))
+	}
+	if p.MaxSessions < 1 || p.MaxSessions > 1<<20 {
+		r.errs = append(r.errs, errors.New("ZT_MAX_SESSIONS must be between 1 and 1048576"))
+	}
+	if p.MaxSessionsAgent < 1 || p.MaxSessionsAgent > p.MaxSessions {
+		r.errs = append(r.errs, errors.New("ZT_MAX_SESSIONS_PER_AGENT must be between 1 and ZT_MAX_SESSIONS"))
+	}
+	if p.SessionIdleTTL <= 0 || p.SessionIdleTTL > 24*time.Hour {
+		r.errs = append(r.errs, errors.New("ZT_SESSION_IDLE_TTL must be between 1ns and 24h"))
 	}
 }
 
