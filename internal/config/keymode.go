@@ -1,0 +1,65 @@
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+)
+
+// KeyFile is one file of key material the broker loads, paired with the setting that named it so an error can tell
+// the operator which variable to fix.
+type KeyFile struct {
+	Setting string
+	Path    string
+	Secret  bool // a private key: never allowed to be readable by the group or by other users
+}
+
+// KeyFiles lists the key material the broker depends on at startup: the audit signing key (AUDIT D4), the policy
+// verification keyring (POLICY §7.3) and the downstream TLS private key when a deployment terminates TLS at the
+// broker (PROXY D12).
+func (c *Config) KeyFiles() []KeyFile {
+	files := []KeyFile{{Setting: "ZT_AUDIT_KEY_PATH", Path: c.Audit.KeyPath, Secret: true}}
+	if c.Policy.PubkeyPath != "" {
+		files = append(files, KeyFile{Setting: "ZT_POLICY_PUBKEY_PATH", Path: c.Policy.PubkeyPath})
+	}
+	if c.Proxy.TLSKeyPath != "" {
+		files = append(files, KeyFile{Setting: "ZT_TLS_KEY_PATH", Path: c.Proxy.TLSKeyPath, Secret: true})
+	}
+	return files
+}
+
+// CheckKeyModes refuses startup when key material is readable or writable by the group or by any other user
+// (TM-41 S2). A private key copied by another local process, sidecar or logged-in user forges audit checkpoints,
+// TLS sessions or policy signatures. A keyring that the group can write lets an attacker add their own signer, so it
+// gets the same treatment even though its contents are public.
+//
+// A missing or unreadable file is also an error: the broker fails closed with a message that names the setting
+// instead of starting without the key it expects.
+func CheckKeyModes(files []KeyFile) error {
+	var errs []error
+	for _, f := range files {
+		if f.Path == "" {
+			continue
+		}
+		info, err := os.Stat(f.Path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: %w", f.Setting, err))
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			errs = append(errs, fmt.Errorf("%s %s is not a regular file", f.Setting, f.Path))
+			continue
+		}
+		perm := info.Mode().Perm()
+		if f.Secret && perm&0o077 != 0 {
+			errs = append(errs, fmt.Errorf("%s %s is mode %04o: private key material must not be readable by group or "+
+				"others (chmod 0400 or 0600, owner the broker user)", f.Setting, f.Path, perm))
+			continue
+		}
+		if !f.Secret && perm&0o022 != 0 {
+			errs = append(errs, fmt.Errorf("%s %s is mode %04o: a keyring must not be writable by group or others "+
+				"(chmod 0644)", f.Setting, f.Path, perm))
+		}
+	}
+	return errors.Join(errs...)
+}
