@@ -6,6 +6,9 @@ bench/datasets/benign.jsonl
 bench/datasets/public_payloads.jsonl
 bench/datasets/cache/
 bench/datasets/splits/
+bench/datasets/corpus-families.jsonl
+bench/datasets/corpus-all.jsonl
+bench/datasets/parity-*-in.jsonl
 bench/suites-local/
 bench/results/raw/
 # python
