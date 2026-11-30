@@ -67,7 +67,7 @@ curl -sS -X POST http://127.0.0.1:8080/mcp \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"ledger_query","arguments":{"query":"Northwind","range_days":90,"limit":5},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
-A refused call returns `isError: true` with the verdict in `result._meta["io.zerotrust/verdict"]`. `acmesim-issuer --variant` mints attack tokens (`expired`, `wrong_audience`, `wrong_typ`, `alg_none`, `hs256_public_key`, `unknown_kid`, `missing_sub`, `unknown_agent`). The finance agent has a 06:00–22:00 UTC time window; outside it its calls need step-up approval, which this stack's approver denies.
+A refused call returns `isError: true` with the verdict in `result._meta["io.zerotrust/verdict"]`. `acmesim-issuer --variant` mints attack tokens (`expired`, `wrong_audience`, `wrong_typ`, `alg_none`, `hs256_public_key`, `unknown_kid`, `missing_sub`, `unknown_agent`). The finance agent has a `time_window` with `outside_action: STEP_UP`; outside it calls need step-up approval, which this stack's approver denies. The demo stack's finance window covers the whole day so the demos run at any hour.
 
 ## Verify the audit chain
 

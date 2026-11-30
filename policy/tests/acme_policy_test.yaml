@@ -104,14 +104,14 @@ cases:
       resolved_class: "Internal"
       fail_mode: "fail_closed_block"
 
-  - name: "finance_stepup_out_of_hours"
-    agent: "finance"
-    tool: "ledger_query"
-    args: { query: "dept=ops", range_days: 30, limit: 20 }
+  - name: "hr_stepup_out_of_hours"
+    agent: "hr"
+    tool: "hr_employee_read"
+    args: { employee_id: "E-42", limit: 1, include_compensation: false }
     now: "2026-11-30T03:00:00Z"
     expect:
       action: "STEP_UP"
-      rule_ids: ["finance.time_window"]
+      rule_ids: ["hr.time_window"]
       resolved_class: "Confidential"
       fail_mode: "fail_closed_block"
 

@@ -69,7 +69,7 @@ Act 2 has two correct outcomes, and the script accepts both and prints which one
 
 None of the scenarios needs the ML classifier or the embedding model to reach its verdict: policy rules, DLP, taint, the structural tripwire and the escalation rule decide all of them. To run without models, set `ZT_DETECTORS: "structural,dlp,taint,abuse,escalation"` in the compose file (scenario 1 needs `taint` and `dlp`, scenario 2 needs `structural`, scenario 3 needs `escalation`); the shipped default `all` gives the same verdicts except for act 2, as described above.
 
-The finance agent's policy has a 06:00–22:00 UTC time window. Outside it, finance calls are raised to `STEP_UP_VALIDATION`, which the demo approver denies, so call 1 returns `BLOCK` at night. The customer_support agent has no time window.
+The finance agent's policy has a `time_window` with `outside_action: STEP_UP`; the demo approver denies every request, so a call refused by the window returns `BLOCK` with code `approval_denied`. The demo stack's finance window covers the whole day (00:00–23:59 UTC) so the demos run at any hour; tighten it in your deployment. The customer_support agent has no time window.
 
 While the stack is up:
 
@@ -154,7 +154,7 @@ The rule is **redaction-only**. It never raises a leaf's data class, never adds 
 - When a result is sanitised, the flagged field in `structuredContent` is replaced by a `[QUARANTINED ...]` marker, but the same text in the `content[0].text` mirror of that JSON is still delivered: that block is scored as one large leaf and stays under the quarantine threshold. Demo call 4 shows this.
 - `email_send` declares `to` as a string. When a client sends `to` as an array, `finance.arg.email_internal_to` (`path: "$.to"`, `internal_domains_only`) does not match, so an external recipient is not blocked by that rule. Whether the call is stopped then depends on the data-flow rule and the detector score.
 - The response classifier runs with a 700 ms budget, and a long result on a busy 4-vCPU host can still spend it: the warm-up removes the cold-model miss from the first call, not the cost of a large result on a loaded host. When the budget expires the call keeps its deterministic verdict with a MONITOR floor and records `availability.detector_timeout`. Per-channel response thresholds (TM-06 in `TODO.md`) are the open fix, and they also separate the two correct outcomes of theatre act 2.
-- `demo-pins.sh` steps 1 and 7 call `ledger_query` as finance, whose policy allows it only inside a 06:00–22:00 UTC operating window. Outside the window the call is raised to `STEP_UP`, which the demo approver denies, so those two steps fail while the pin checks (3–5) still pass. The script names the window and the current UTC time when this fires; run the demo inside the window. The demo also expects a fresh stack (`down -v` first): a previous run's signed re-approval stays in the policy volume, and a second run then finds the changed definition already approved.
+- `demo-pins.sh` expects a fresh stack (`down -v` first): a previous run's signed re-approval stays in the policy volume, and a second run then finds the changed definition already approved, so step 3 has nothing left to detect. The script names this and the finance time window in its failure messages.
 
 ## Repository map
 

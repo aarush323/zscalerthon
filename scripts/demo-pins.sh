@@ -16,9 +16,9 @@
 # Nothing about the approval is agent-controlled: the hash comes from the definition the upstream serves, and only a
 # bundle signed with the trusted policy key is loaded.
 #
-# Time of day matters: the finance agent's policy allows ledger_query only inside a 06:00-22:00 UTC operating
-# window. Outside it the call is raised to STEP_UP, which the demo approver denies, so steps 1 and 7 cannot
-# show an executing call. Run this demo between 06:00 and 22:00 UTC; the script names the window when it fires.
+# The finance agent's time_window with outside_action STEP_UP is the one policy lever that can turn an
+# executing call into a denied step-up. The demo stack's window covers the whole day (00:00-23:59 UTC), so
+# this fires only on a deployment that tightened it; the message then names the rule and the current time.
 #
 # Needs Docker with Compose v2 and curl. Exit code 0 only when every check passed.
 set -eu
@@ -192,7 +192,7 @@ call ledger_query "$CALL_ARGS"
 if executed; then
 	pass "ledger_query returned data"
 elif [ "$(field decision)" = "BLOCK" ] && tr -d '\\' <"$BODY" | grep -q "finance.time_window"; then
-	fail "the baseline call hit finance's 06:00-22:00 UTC operating window (it is $(date -u +%H:%M) UTC now), so the call needs a step-up the demo approver denies. Re-run this demo between 06:00 and 22:00 UTC."
+	fail "the baseline call hit finance.time_window (outside_action STEP_UP, it is $(date -u +%H:%M) UTC now) and the demo approver denies step-ups. Widen the finance time_window in the policy bundle and re-run."
 elif [ "$(field decision)" = "BLOCK" ] && tr -d '\\' <"$BODY" | grep -q "integrity.pin_missing"; then
 	fail "the baseline call was refused with integrity.pin_missing; the startup pin fetch did not complete. Check the broker log for the pin-fetch error."
 else
@@ -360,7 +360,7 @@ call ledger_query "$CALL_ARGS"
 if executed; then
 	pass "the call executes again, with no restart of the broker or the upstream"
 elif tr -d '\\' <"$BODY" | grep -q "finance.time_window"; then
-	fail "the re-approved call hit finance's 06:00-22:00 UTC operating window (it is $(date -u +%H:%M) UTC now), so the demo cannot show the allowed call. Re-run between 06:00 and 22:00 UTC; the re-approval itself already passed."
+	fail "the re-approved call hit finance.time_window (outside_action STEP_UP, it is $(date -u +%H:%M) UTC now) and the demo approver denies step-ups. The re-approval itself already passed; widen the finance time_window and re-run."
 else
 	warn "the re-approved call is refused: the broker may verify the bundle with a different key than the demo signed it with"
 	fail "the re-approved call was still refused: $(head -c 200 "$BODY")"

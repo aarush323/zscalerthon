@@ -473,8 +473,8 @@ agents:
       allow_act_as: []
       max_delegation_depth: 0
     time_window:
-      start: "06:00"
-      end: "22:00"
+      start: "00:00"
+      end: "23:59"
       tz: "UTC"
       outside_action: STEP_UP
     rate_limits:
