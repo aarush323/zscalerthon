@@ -80,7 +80,7 @@ func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
 		rc.toolLabel = c.p.Name
 	}
 	c.allow = rc.agent.AllowTools[c.p.Name]
-	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Tool: c.tool, ToolNames: g.pins.Names(), Session: sv, Now: g.d.Now()}
+	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Tool: c.tool, ToolNames: g.pins.Names(), Session: sv, Now: g.d.Now(), AgentID: rc.principal.AgentID}
 
 	// Stage 4: Mcp-Param-* headers must agree with the body and the pinned x-mcp-header annotations (PROXY D8,
 	// THREAT_MODEL TM-27).
@@ -324,15 +324,26 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	if err != nil {
 		return nil, withheldVerdict("availability.detector_timeout"), false
 	}
-	// A classifier failure or timeout degrades to the deterministic verdict with the scope marked untrusted and a
-	// MONITOR floor (below): the classifier is evidence, not the prevention layer, so its absence must not turn
-	// into a false block, and forcing it to time out removes only that layer (PROXY D14).
+	// structuredContent must match the pinned outputSchema; then the decision engine turns the scan into a verdict.
 	if s := g.outputSignal(c.p.Name, clean); s != nil { // structuredContent must match the pinned outputSchema
 		rres.Signals = append(rres.Signals, *s)
 	}
 	revealSecrets := c.allow != nil && c.allow.RevealSecrets
 	rv := g.d.Decide.Decide(decide.Facts{Phase: decide.Response, AgentID: rc.principal.AgentID, Tool: c.facts, Signals: rres.Signals,
 		Leaves: rres.Leaves, FreeTextBytes: rres.FreeTextBytes, HasSecrets: rres.HasSecrets, Policy: decide.PolicyFacts{RevealSecret: revealSecrets}})
+	c.signals = append(c.signals, rres.Signals...) // recorded even when the result is withheld (PROXY D13)
+	// Classifier failure/timeout policy (PROXY D14, THREAT_MODEL TM-07 P4 / TM-32 P2), per tool effect:
+	//   - write/external/admin: the untrusted result will drive an action, so a result the ML layer could not
+	//     score is withheld (fail closed). Availability must not win where the content can trigger a write.
+	//   - read: the deterministic verdict stands, with a MONITOR floor and the scope marked untrusted (raises
+	//     every later egress call). Forcing a timeout here removes only the classifier layer, and withholding
+	//     every large benign read under load is the false-block the measured policy (PROXY D14 note) avoids.
+	if rres.MLFailed != nil && c.facts.Effect != core.EffectRead {
+		g.quarantine(ctx, c, clean)
+		v := withheldVerdict("availability.ml_timeout")
+		v.Delta.MarkUntrusted = true
+		return nil, v, false
+	}
 	if rres.MLFailed != nil {
 		rv.Delta.MarkUntrusted = true
 		rv.Outcome = core.Stricter(rv.Outcome, core.AllowWithMonitoring)
@@ -361,7 +372,6 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	if rv.Action != core.ActionWithhold && rres.Taint != nil {
 		rv.Delta.AddTaint = append(rv.Delta.AddTaint, *rres.Taint)
 	}
-	c.signals = append(c.signals, rres.Signals...)
 	switch rv.Action {
 	case core.ActionWithhold:
 		g.quarantine(ctx, c, clean)

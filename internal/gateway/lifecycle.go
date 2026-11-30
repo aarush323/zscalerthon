@@ -47,7 +47,7 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 	if raw, ok := res["instructions"]; ok {
 		var instr string
 		if unmarshal(raw, &instr) == nil && instr != "" {
-			dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: g.pins.Names(), Now: g.d.Now()}
+			dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: g.pins.Names(), Now: g.d.Now(), AgentID: rc.principal.AgentID}
 			if v := g.d.Detect.ToolDefinition(ctx, []string{instr}, "", dc); v.Poisoned {
 				g.flagged.add(v.Dests)
 				res["instructions"] = jsontext.Value(`""`)
@@ -140,7 +140,7 @@ func (g *Gateway) nonToolRead(ctx context.Context, rc *reqCtx, out Responder) {
 	}
 	c := &call{rc: rc, p: callParams{Name: name, Arguments: jsontext.Value(`{}`)},
 		facts: core.ToolFacts{Tool: name, Effect: core.EffectRead, Class: class, SourceType: core.ChannelFile, TrustSource: core.Untrusted}}
-	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Facts: c.facts, ToolNames: g.pins.Names(), Session: g.sessionView(rc.principal.Scope), Now: g.d.Now()}
+	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Facts: c.facts, ToolNames: g.pins.Names(), Session: g.sessionView(rc.principal.Scope), Now: g.d.Now(), AgentID: rc.principal.AgentID}
 	c.verdict = core.Verdict{Outcome: core.Allow}
 	// The arguments, completion values and MRTR answers of a non-tool request are request data and get the same
 	// DLP + taint + injection scan as tool arguments (PROXY D8c, THREAT_MODEL TM-15).

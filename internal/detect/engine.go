@@ -43,6 +43,7 @@ type Engine struct {
 	stacker    *Stacker  // nil until trained (fusion.json): interim noisy-OR
 	conformal  Conformal // nil until calibrated (conformal.json): p-values are 1
 	clfBudget  time.Duration
+	mlq        *mlQueue        // per-agent fair queueing in front of the classifier (TM-07 P4, TM-32 P1)
 	enabledSet map[string]bool // nil means all enabled
 	disabled   bool            // true when Detectors is ["none"]
 }
@@ -59,7 +60,11 @@ type Options struct {
 	// ClassifierBudget caps the classifier's share of a response scan (PROXY D12; default 700 ms). On expiry the
 	// result keeps its deterministic verdict and MLFailed is set.
 	ClassifierBudget time.Duration
-	Detectors        []string // ZT_DETECTORS semantics: empty or "all" enables all; "none" disables all; else enabled family names
+	// MaxInFlightPerAgent caps the classifier evaluations one agent may hold at once (PROXY D15, THREAT_MODEL
+	// TM-32 P1; default 8). A call over the cap is treated as an ML timeout (MLFailed), so one agent cannot
+	// starve the classifier for the others and a flood cannot queue behind the 700 ms budget.
+	MaxInFlightPerAgent int
+	Detectors           []string // ZT_DETECTORS semantics: empty or "all" enables all; "none" disables all; else enabled family names
 }
 
 // New builds an engine.
@@ -102,7 +107,7 @@ func New(opt Options) (*Engine, error) {
 	}
 	return &Engine{dlp: s, weights: w, classifier: opt.Classifier, embedder: opt.Embedder, semTau: opt.SemanticTau, head: head,
 		stacker: opt.Stacker, conformal: opt.Conformal, clfBudget: cmp.Or(opt.ClassifierBudget, 700*time.Millisecond),
-		enabledSet: enabledSet, disabled: disabled}, nil
+		mlq: newMLQueue(opt.MaxInFlightPerAgent), enabledSet: enabledSet, disabled: disabled}, nil
 }
 
 // structuralInput is the one place the structural scorer's input is assembled (runtime and cmd/zt-train).
@@ -190,6 +195,9 @@ type Context struct {
 	ToolNames map[string]bool // pinned tool names, lowercase
 	Session   core.SessionView
 	Now       time.Time
+	// AgentID of the verified principal making the call ("" in offline tooling). It keys the per-agent fair queue
+	// in front of the classifier (THREAT_MODEL TM-32 P1) and is never logged or audited.
+	AgentID string
 }
 
 func (dc Context) org() *dlp.Org {

@@ -81,7 +81,7 @@ func (g *Gateway) filterTools(ctx context.Context, rc *reqCtx, raw jsontext.Valu
 			names[strings.ToLower(defs[i].Name)] = true
 		}
 	}
-	dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: names, Now: g.d.Now()}
+	dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: names, Now: g.d.Now(), AgentID: rc.principal.AgentID}
 	for i, t := range tools {
 		d := defs[i]
 		if d.Name == "" {
