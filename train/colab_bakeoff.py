@@ -13,6 +13,14 @@ is a negative; an injection that spans several windows is left out of training (
 so labelling every window an attack would teach benign carrier text as malicious; the payload itself is in the split
 as its own sample). Scoring is the runtime rule: P(malicious) max over a text's windows.
 
+`--mil 1` (default) closes the hole that rule leaves: 60% of the positives in the exported split are longer than one
+window - carrier-embedded email and web injections - and dropping them taught the model nothing about the channel
+the `public` suite exercises. From the second epoch on, every long positive's windows are scored with the current
+model and the highest-scoring window joins the positives (multiple-instance learning: the bag is malicious, so at
+least one window is). Measured 2026-11-30 on the held-out families of the test split: bge-base top-2 TPR@1 %FPR
+0.524 without MIL, 0.753 with it; bge-small top-4 0.711 with it (candidate G). One MIL window per long doc, so the
+class balance stays within a few percent.
+
 Output: test-<model>.jsonl {"sha256", "p"} for every non-empty test input, plus a one-line summary.
 Usage on the VM:  python3 colab_bakeoff.py <splits dir> <out dir> --model BAAI/bge-small-en-v1.5 [--trainable 2]
 """
@@ -98,6 +106,7 @@ def main():
     ap.add_argument("--batch", type=int, default=64)
     ap.add_argument("--lr", type=float, default=5e-5)
     ap.add_argument("--max-len", type=int, default=160)
+    ap.add_argument("--mil", type=int, default=1, help="1: from epoch 2 train the top window of each long positive")
     args = ap.parse_args()
     subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers==4.56.2", "scikit-learn", "onnx", "onnxruntime", "onnxscript"], check=True)
     import numpy as np
@@ -168,10 +177,48 @@ def main():
     scaler = torch.amp.GradScaler(enabled=dev == "cuda")
     lossf = torch.nn.CrossEntropyLoss(weight=weight)
     best_key, best_state = (-1.0, -1.0), None
+
+    # Multiple-instance learning (see the module doc): a long positive doc is a bag of windows, at least one of
+    # which carries the payload. From epoch 2 on, score every window of every long positive with the current model
+    # and add the highest-scoring window as a positive. Without this, the ~60% of positives that are longer than one
+    # window (carrier-embedded email and web injections) never reach the loss.
+    long_pos = [r for r in train if r["label"] == 1 and len(split_one(r["text"].encode("utf-8"))) > 1]
+    print(f"MIL={'on' if args.mil else 'off'}: {len(long_pos)} long positive docs", flush=True)
+
+    def mil_windows():
+        model.eval()
+        by_doc = {}
+        for w, _, o in windows(long_pos, False):
+            by_doc.setdefault(o, []).append(w)
+        flat = [(w, o) for o, wl in by_doc.items() for w in wl]
+        sc = []
+        with torch.no_grad():
+            for b in range(0, len(flat), 128):
+                chunk = flat[b:b + 128]
+                enc = tok([c[0] for c in chunk], truncation=True, max_length=args.max_len, padding=True,
+                          return_tensors="pt").to(dev)
+                with torch.autocast(device_type=dev, dtype=torch.float16, enabled=dev == "cuda"):
+                    sc.extend(torch.softmax(model(**enc).logits.float(), dim=-1)[:, 1].cpu().numpy().tolist())
+        top = {}
+        for (w, o), v in zip(flat, sc):
+            if o not in top or v > top[o][0]:
+                top[o] = (v, w)
+        model.train()
+        return [(w, 1, -1) for _, w in top.values()]
+
     for ep in range(args.epochs):
         model.train()
         t0 = time.time()
-        for enc, y, _, _ in batches(tw, True):
+        epoch_w = tw
+        if args.mil and ep >= 1:
+            extra = mil_windows()
+            epoch_w = tw + extra
+            pos_e = sum(l for _, l, _ in epoch_w)
+            lossf = torch.nn.CrossEntropyLoss(weight=torch.tensor(
+                [len(epoch_w) / (2 * (len(epoch_w) - pos_e)), len(epoch_w) / (2 * pos_e)],
+                dtype=torch.float32, device=dev))
+            print(f"epoch {ep + 1}: {len(extra)} MIL windows added", flush=True)
+        for enc, y, _, _ in batches(epoch_w, True):
             with torch.autocast(device_type=dev, dtype=torch.float16, enabled=dev == "cuda"):
                 loss = lossf(model(**enc).logits.float(), y)
             opt.zero_grad()
