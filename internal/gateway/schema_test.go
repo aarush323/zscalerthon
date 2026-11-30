@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"encoding/json/jsontext"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -73,5 +74,42 @@ func TestOutputSchema(t *testing.T) {
 	}
 	if s := g.outputSignal("email_send", jsontext.Value(smuggled)); s == nil || s.ID != "injection.schema_violation" {
 		t.Fatalf("smuggled key not flagged: %v", s)
+	}
+}
+
+// The cache is bounded and evicts the least recently used entry, so a broker that sees more than maxSchemaEntries
+// pinned definitions still serves a hot schema from memory instead of recompiling on every call.
+func TestSchemaCacheEvictsOldest(t *testing.T) {
+	c := newSchemaCache()
+	pin := func(n int) *PinnedTool {
+		def := jsontext.Value(`{"name":"t` + strconv.Itoa(n) + `","inputSchema":{"type":"object"}}`)
+		return &PinnedTool{Name: "t" + strconv.Itoa(n), Def: def, Hash: sha(def)}
+	}
+	first := pin(0)
+	e := c.forPin(first)
+	for i := 1; i <= maxSchemaEntries; i++ {
+		c.forPin(pin(i))
+	}
+	if n := len(c.m); n != maxSchemaEntries {
+		t.Fatalf("cache holds %d entries, want the cap %d", n, maxSchemaEntries)
+	}
+	if _, ok := c.m[first.Hash]; ok {
+		t.Fatal("the least recently used entry was not evicted")
+	}
+	// A schema that is used again moves to the front and survives the next wave of inserts.
+	warm := pin(maxSchemaEntries)
+	we := c.forPin(warm)
+	for i := maxSchemaEntries + 1; i <= maxSchemaEntries+10; i++ {
+		c.forPin(pin(i))
+	}
+	if got := c.forPin(warm); got != we {
+		t.Fatal("a recently used schema was recompiled after eviction pressure")
+	}
+	if len(c.m) > maxSchemaEntries {
+		t.Fatalf("cache grew past its cap: %d", len(c.m))
+	}
+	// The evicted entry is rebuilt on its next use, with the same result.
+	if again := c.forPin(first); again == e {
+		t.Fatal("an evicted schema was still served from the cache")
 	}
 }

@@ -2,6 +2,7 @@ package gateway
 
 import (
 	"bytes"
+	"container/list"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -21,6 +22,9 @@ import (
 const (
 	maxSchemaBytes = 64 << 10
 	maxSchemaDepth = 32
+	// maxSchemaEntries bounds the compiled-schema cache. Every pinned definition hash takes one slot, so a broker
+	// that sees a long tail of tools still has a hard ceiling; the least recently used entry goes first.
+	maxSchemaEntries = 4096
 )
 
 var errSchemaBounds = errors.New("schema exceeds size, depth or reference bounds")
@@ -30,23 +34,39 @@ type schemaEntry struct {
 	err     error // errSchemaBounds when the definition is unsafe; other errors mean "no usable schema"
 }
 
-type schemaCache struct {
-	mu sync.Mutex
-	m  map[string]*schemaEntry // keyed by pinned definition hash
+// cachedSchema is one entry in the cache's recency list.
+type cachedSchema struct {
+	hash  string
+	entry *schemaEntry
 }
 
-func newSchemaCache() *schemaCache { return &schemaCache{m: map[string]*schemaEntry{}} }
+// schemaCache is a bounded LRU of compiled schemas, keyed by pinned definition hash. Without eviction a broker past
+// 4096 distinct definitions stopped storing anything and recompiled the schema on every call.
+type schemaCache struct {
+	mu    sync.Mutex
+	m     map[string]*list.Element // hash -> element in order
+	order *list.List               // most recently used at the front
+}
 
-// forPin compiles the input and output schemas of a pinned tool definition once.
+func newSchemaCache() *schemaCache {
+	return &schemaCache{m: map[string]*list.Element{}, order: list.New()}
+}
+
+// forPin compiles the input and output schemas of a pinned tool definition once, and keeps the result hot.
 func (c *schemaCache) forPin(pin *PinnedTool) *schemaEntry {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if e, ok := c.m[pin.Hash]; ok {
-		return e
+	if el, ok := c.m[pin.Hash]; ok {
+		c.order.MoveToFront(el)
+		return el.Value.(*cachedSchema).entry
 	}
 	e := compileToolSchemas(pin.Def)
-	if len(c.m) < 4096 {
-		c.m[pin.Hash] = e
+	c.m[pin.Hash] = c.order.PushFront(&cachedSchema{hash: pin.Hash, entry: e})
+	for c.order.Len() > maxSchemaEntries {
+		if el := c.order.Back(); el != nil {
+			c.order.Remove(el)
+			delete(c.m, el.Value.(*cachedSchema).hash)
+		}
 	}
 	return e
 }
