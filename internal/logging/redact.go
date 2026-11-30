@@ -1,10 +1,12 @@
 // Package logging provides the broker's redacting slog handler (AUDIT D1, PROXY D17, THREAT_MODEL TM-36 P3).
-// Operator logs must never become a secondary leak: every string attribute and the message itself pass the same
-// DLP rules that guard tool traffic, so a JWT, API key or Aadhaar/PAN that reaches a log line is masked first.
+// Operator logs must never become a secondary leak: the message and every value whose text can be recovered (strings,
+// bytes, errors, Stringers and any other value that prints) pass the same DLP rules that guard tool traffic, so a
+// JWT, API key or Aadhaar/PAN that reaches a log line is masked first, including through With and groups.
 package logging
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -107,6 +109,33 @@ func (h *handler) attr(a slog.Attr) slog.Attr {
 			out[i] = h.attr(x)
 		}
 		a.Value = slog.GroupValue(out...)
+	case slog.KindAny:
+		// Any hides real types behind an interface: a []byte, an error, a fmt.Stringer or a struct that prints
+		// its fields. Those values are formatted and masked before they reach the sink.
+		if s, ok := h.r.maskAny(v.Any()); ok {
+			a.Value = slog.StringValue(s)
+		}
 	}
 	return a
+}
+
+// maskAny recovers the text of a KindAny value and masks it, reporting false when nothing needed changing. Bytes,
+// errors and Stringers always become text; anything else is formatted only when the DLP rules find something in its
+// printed form, so ordinary structured values keep their type in the log.
+func (r *redactor) maskAny(v any) (string, bool) {
+	switch x := v.(type) {
+	case nil:
+		return "", false
+	case []byte:
+		return r.mask(string(x)), true
+	case error:
+		return r.mask(x.Error()), true
+	case fmt.Stringer:
+		return r.mask(x.String()), true
+	}
+	printed := fmt.Sprint(v)
+	if masked := r.mask(printed); masked != printed {
+		return masked, true
+	}
+	return "", false
 }
