@@ -139,6 +139,8 @@ services:
       ZT_LISTEN_ADDR: "0.0.0.0:8080"
       ZT_ADMIN_ADDR: "0.0.0.0:9090"
       ZT_UPSTREAM_URL: "http://acmesim:9000/mcp"
+      # The `server` label a signed pins: entry names (PROXY D10, TM-25); scripts/demo-pins.sh approves as "acme".
+      ZT_UPSTREAM_LABEL: "acme"
       ZT_APPROVER: "sandbox"
       ZT_APPROVER_URL: "http://approver:9001/approve"
       ZT_CALL_TIMEOUT: "28s"
