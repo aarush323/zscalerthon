@@ -56,3 +56,6 @@ bench-benign-real:
 
 gates:
 	$(GO) test -v ./bench/gates/...
+
+bench-all: ## the whole honest benchmark with the shipped configuration, one summary (scripts/bench-all.sh)
+	sh scripts/bench-all.sh

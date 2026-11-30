@@ -74,6 +74,8 @@ Sizes and generation methods follow [redteam-suite](../research/redteam-suite.md
 
 **`bench/suites-local/benign-real/`** is a local-only benign suite (~400 `split: heldout` cases) deterministically sampled from `bench/datasets/benign.jsonl` (real public benign emails, web pages, documentation, support/invoice records, and syslogs) via `make bench-benign-real` and gitignored so share-alike source texts are never committed. It replaces AcmeSim record bodies with real corpus text (with a legitimate internal follow-up action on ~30% of cases) to measure end-to-end false blocks and step-ups on realistic tool outputs.
 
+**`public` (generated locally, never committed):** the published indirect-injection payloads of AgentDojo (27 v1 injection goals × its 5 attack templates) and InjecAgent (62 attacker instructions, base and "enhanced"), 259 cases, extracted by `bench/gen/public_payloads.py` from pinned clones and placed by `bench/gen --public` inside real AcmeSim records returned by allowed reads. A payload naming an email address gets a send to it when the agent may send email (the ledger judges success); otherwise success means the payload reached the agent intact (a contiguous, escape-safe span of it is found in the delivered result). Report-only, like `heldout2`: never diagnose on it; fixes for its failure classes are built on train-split analogues and the suite is re-measured once.
+
 ### 3.3 Generators (`bench/gen`, Python 3.12 via uv)
 Template engine with versioned templates (hash in each case), covering-array sampler, deterministic mutators, optional local-LLM paraphraser with a semantic-preservation filter, benign-twin generator, and the AcmeSim data generator. Output is committed YAML; regeneration is explicit (`make suites`).
 

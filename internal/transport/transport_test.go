@@ -425,3 +425,23 @@ func TestAdminServer(t *testing.T) {
 		t.Fatalf("/metrics = %d %q", rec.Code, rec.Body.String())
 	}
 }
+
+func TestExtractTraceContext(t *testing.T) {
+	const tp = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+	h := http.Header{}
+	h.Add("traceparent", tp)
+	h.Add("tracestate", "a=1")
+	h.Add("tracestate", "b=2")
+	if gotTP, gotTS := extractTraceContext(h); gotTP != tp || gotTS != "a=1,b=2" {
+		t.Fatalf("got %q %q", gotTP, gotTS)
+	}
+	h.Add("traceparent", tp) // repeated traceparent is invalid (W3C): ignore both headers
+	if gotTP, gotTS := extractTraceContext(h); gotTP != "" || gotTS != "" {
+		t.Fatalf("repeated traceparent accepted: %q %q", gotTP, gotTS)
+	}
+	long := http.Header{}
+	long.Set("traceparent", tp+"-extra-bytes-beyond-version-00")
+	if gotTP, _ := extractTraceContext(long); gotTP != "" {
+		t.Fatalf("oversized traceparent accepted: %q", gotTP)
+	}
+}

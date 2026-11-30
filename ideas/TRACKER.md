@@ -1,0 +1,51 @@
+# Idea and task tracker
+
+One list of candidate features and open tasks, so we can decide together what to build. Measured defects and
+performance items live in [hardening-backlog.md](hardening-backlog.md); decided designs live in `techspec/`; this
+file is for things not yet decided or not yet started. Move an item to its spec when it is decided.
+
+**Rule for every item:** it ships only if it does not make detection, false blocks or latency worse on the
+report-only sets (`heldout2`, `benign-real`, `public`), measured once after building on train-split data.
+
+Status: `idea` → `decided` → `building` → `done` (or `dropped`, with the reason).
+
+## Bonus claim (SOC dashboard + exactly one more)
+
+Options in the problem statement: Security Assistant, Multi-Agent Trust, Adaptive Trust, Autonomous Response,
+Kernel-Level Enforcement.
+
+| Option | What we have | Fit | Verdict |
+|---|---|---|---|
+| **Adaptive Trust** | built: beta-reputation trust per agent with forgetting, gain cap, principal-wide baseline; it already changes decisions (DECISIONS §5) and the SOC shows it over time | strongest: on the decision path, measurable, demo-able | **claim this**, and make the feedback loop below its learning half |
+| Autonomous Response | partly: untrusted-content flag, flagged destinations, quarantine | overlaps with Adaptive Trust; auto-revoking tokens is risky for false blocks | not claimed; its useful parts fold into the loop |
+| Multi-Agent Trust | cross-agent impersonation is a Hard signal | needs delegation tracking the sandbox may not exercise | not claimed |
+| Security Assistant | none | needs a local LLM over the audit log; demo-able but not on the decision path | not claimed |
+| Kernel-Level Enforcement | none | eBPF needs privileges the no-privilege container does not have | dropped |
+
+## Novelty: the feedback loop (Adaptive Trust, learning half)
+
+| # | Idea | Criteria it moves | Status | Notes |
+|---|---|---|---|---|
+| F1 | **Monotonic policy advisor** (`zt-policy suggest`): reads the verified audit log and quarantine store, finds recurring patterns (repeatedly quarantined destinations, bursty abuse, risky argument shapes), proposes a minimal tightening diff that can never widen privilege or embed attack strings; lint + policy tests; operator signs, hot reload < 50 ms | detection, policy adaptation, Adaptive Trust demo | idea | safest form of "learning": a human signs every change; diff and reason audited |
+| F2 | **Online drift / probing detector**: martingale or CUSUM over each (agent, channel) stream of conformal p-values; low-and-slow probing lowers trust before any single payload crosses a threshold | detection (adaptive attacks), Adaptive Trust | idea | needs the shipped conformal tables (we have them); false-alarm rate measured on benign-real |
+| F3 | **Post-training from quarantine** (offline): quarantined and operator-confirmed samples become train-split hard positives, false-block reports become hard negatives; `zt-train` retrains; the adoption rule decides | detection, false blocks | idea | never online weight updates (poisoning risk); every retrain goes through the same gates |
+| F4 | **Adaptive destination memory**: destinations named in labelled (not only quarantined) injections join the flagged set for the scope | detection (closes the `public` email gap) | done: no false-block change on benign-real; the `public` email gap remained (those payloads score below the label threshold: a detection gap) | measure false blocks on benign-real follow-ups first |
+| F5 | **Sentence-level purification**: strip only the instruction spans and deliver the rest; lets analysis-role agents read poisoned logs safely | utility under attack, detection (closes the `public` log gap) | idea | in hardening-backlog too |
+
+## Connectability (suggested stack: OpenTelemetry, eBPF, Kafka/Pulsar, SIEM)
+
+| # | Item | Status |
+|---|---|---|
+| C1 | OpenTelemetry traces (W3C `traceparent` in, per-stage spans, propagated upstream; OTLP only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set) + Prometheus `/metrics` | done |
+| C2 | SIEM: OCSF 6003 in every audit record, `zt-verify export --format ocsf|ocsf-findings` (2004) | done |
+| C3 | Kafka/Pulsar audit export (ship verified OCSF records to a topic) | idea; only if cheap, off by default |
+
+## Open tasks
+
+| # | Task | Status |
+|---|---|---|
+| T1 | `public` gaps: log channel fixed (analysis role no longer damps every leaf: log 100% → 76.5%, overall 44.8% → 40.2%); email/web need detection: add BIPIA + ASB payload families to the training split, retrain, re-measure once with `make bench-all` | open |
+| T2 | Classifier INT8 that passes the parity gate | open |
+| T3 | Verify `writeup/EVAL_REPORT.md` number by number and update it to the shipped classifier and the `public` suite | open |
+| T4 | Sandbox adapter (contract, token format, audit schema) when the Sentinel Sandbox is available | blocked on the sandbox |
+| T5 | Decide `web_request` access once the sandbox tool matrix is known | blocked on the sandbox |

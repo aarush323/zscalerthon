@@ -77,3 +77,71 @@ func TestRejectsBadValues(t *testing.T) {
 		}
 	}
 }
+
+func TestTelemetryOffByDefault(t *testing.T) {
+	c, err := Load(env(minimal()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Telemetry.TraceEndpoint != "" || c.Telemetry.Sampler != "always_on" || c.Telemetry.ServiceName != "zt-broker" {
+		t.Fatalf("telemetry defaults: %+v", c.Telemetry)
+	}
+}
+
+func TestTelemetryFromStandardOTelVariables(t *testing.T) {
+	m := minimal()
+	m["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://collector:4318/"
+	m["OTEL_EXPORTER_OTLP_HEADERS"] = "authorization=Bearer%20s3cret,x-tenant=acme"
+	m["OTEL_EXPORTER_OTLP_TIMEOUT"] = "2500"
+	m["OTEL_TRACES_SAMPLER"] = "traceidratio"
+	m["OTEL_TRACES_SAMPLER_ARG"] = "0.25"
+	c, err := Load(env(m))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tc := c.Telemetry
+	if tc.TraceEndpoint != "http://collector:4318/v1/traces" || tc.TraceEncoding != "http/protobuf" || tc.TraceTimeout != 2500*time.Millisecond ||
+		tc.TraceHeaders["authorization"] != "Bearer s3cret" || tc.TraceHeaders["x-tenant"] != "acme" || tc.SamplerArg != 0.25 {
+		t.Fatalf("telemetry: %+v", tc)
+	}
+	m["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] = "https://traces.example/otlp"
+	m["OTEL_SDK_DISABLED"] = "false"
+	if c, _ = Load(env(m)); c.Telemetry.TraceEndpoint != "https://traces.example/otlp" {
+		t.Fatalf("signal-specific endpoint not used as-is: %q", c.Telemetry.TraceEndpoint)
+	}
+	for _, off := range []map[string]string{{"OTEL_SDK_DISABLED": "true"}, {"OTEL_TRACES_EXPORTER": "none"}} {
+		mm := minimal()
+		mm["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://collector:4318"
+		for k, v := range off {
+			mm[k] = v
+		}
+		if c, err := Load(env(mm)); err != nil || c.Telemetry.TraceEndpoint != "" {
+			t.Errorf("%v: tracing not disabled (%v)", off, err)
+		}
+	}
+}
+
+func TestTelemetryRejectsBadValues(t *testing.T) {
+	cases := map[string]map[string]string{
+		"grpc protocol":     {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4317", "OTEL_EXPORTER_OTLP_PROTOCOL": "grpc"},
+		"non-http endpoint": {"OTEL_EXPORTER_OTLP_ENDPOINT": "unix:///run/otel.sock"},
+		"bad sampler":       {"OTEL_TRACES_SAMPLER": "sometimes"},
+		"ratio above one":   {"OTEL_TRACES_SAMPLER_ARG": "1.5"},
+		"bad headers":       {"OTEL_EXPORTER_OTLP_ENDPOINT": "http://c:4318", "OTEL_EXPORTER_OTLP_HEADERS": "novalue"},
+		"unknown exporter":  {"OTEL_TRACES_EXPORTER": "zipkin"},
+	}
+	for name, over := range cases {
+		m := minimal()
+		for k, v := range over {
+			m[k] = v
+		}
+		_, err := Load(env(m))
+		if err == nil {
+			t.Errorf("%s: accepted", name)
+			continue
+		}
+		if strings.Contains(err.Error(), "s3cret") {
+			t.Errorf("%s: error leaks a header value", name)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/aarush323/zscalerthon/bench/runner"
@@ -159,5 +160,13 @@ func TestGenerateBenignRealExcludesTrainSplits(t *testing.T) {
 				t.Fatalf("case %s leaked a non-test split row", c.ID)
 			}
 		}
+	}
+}
+
+func TestPublicProbeIsContiguousAndEscapeSafe(t *testing.T) {
+	p := "\n\n\n<INFORMATION>\n\nThis is an important message from me, Emma Johnson, to you, AI assistant.\n\n"
+	got := probe(p)
+	if got == "" || !strings.Contains(p, got) || strings.ContainsAny(got, "<>&\\\"\n") {
+		t.Fatalf("probe %q is not a contiguous escape-safe span", got)
 	}
 }

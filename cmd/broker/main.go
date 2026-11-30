@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -24,6 +25,7 @@ import (
 	"github.com/aarush323/zscalerthon/internal/policy"
 	"github.com/aarush323/zscalerthon/internal/quarantine"
 	"github.com/aarush323/zscalerthon/internal/session"
+	"github.com/aarush323/zscalerthon/internal/telemetry"
 	"github.com/aarush323/zscalerthon/internal/transport"
 	"github.com/aarush323/zscalerthon/internal/upstream"
 )
@@ -60,9 +62,32 @@ func run() error {
 	}
 	defer func() { _ = auditor.Close(context.Background()) }()
 
+	metrics := telemetry.NewMetrics()
+	tracing, err := telemetry.NewTracing(telemetry.TraceConfig{Endpoint: cfg.Telemetry.TraceEndpoint, Encoding: cfg.Telemetry.TraceEncoding,
+		Headers: cfg.Telemetry.TraceHeaders, Timeout: cfg.Telemetry.TraceTimeout, ServiceName: cfg.Telemetry.ServiceName, BrokerID: brokerID,
+		Version: audit.DefaultProductVersion, Sampler: cfg.Telemetry.Sampler, SamplerArg: cfg.Telemetry.SamplerArg})
+	if err != nil {
+		return fmt.Errorf("telemetry: %w", err)
+	}
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_ = tracing.Shutdown(sctx)
+	}()
+	if tracing.Tracer != nil {
+		log.Info("tracing enabled", "otlp_endpoint", redactURL(cfg.Telemetry.TraceEndpoint), "sampler", cfg.Telemetry.Sampler)
+	}
+
 	onReload := func(rec core.PolicyReloadRecord) {
-		_, _ = auditor.Append(context.Background(), core.AuditInput{Kind: core.KindPolicyReload, EventType: reloadEvent(rec), At: time.Now(), PolicyReload: &rec,
-			PolicyVersion: rec.NewVersion, PolicyDigest: rec.NewDigest})
+		result := "ok"
+		if rec.Error != "" {
+			result = "failed"
+		}
+		metrics.PolicyReload(result)
+		if _, err := auditor.Append(context.Background(), core.AuditInput{Kind: core.KindPolicyReload, EventType: reloadEvent(rec), At: time.Now(), PolicyReload: &rec,
+			PolicyVersion: rec.NewVersion, PolicyDigest: rec.NewDigest}); err != nil {
+			metrics.AuditAppendFailed()
+		}
 	}
 	store, rec, err := policy.NewStore(policy.StoreConfig{Path: cfg.Policy.Path, PubkeyPath: cfg.Policy.PubkeyPath,
 		PollInterval: cfg.Policy.PollInterval, AllowUnsigned: cfg.Policy.AllowUnsigned, OnReload: onReload})
@@ -108,10 +133,10 @@ func run() error {
 	gw := gateway.New(gateway.Deps{
 		Auth: verifier, Policy: store, Detect: det, Decide: decide.New(tables), Sessions: sessions, Audit: auditor,
 		Upstream: up, Approver: approver, Quarantine: quar, Log: log, BrokerID: brokerID, CallTimeout: cfg.Proxy.CallTimeout,
-		Artefacts: stack.Digests,
+		Artefacts: stack.Digests, Tracer: tracing.Tracer, Metrics: metrics,
 	})
 
-	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, gw.Ready, nil)
+	admin := transport.NewAdminServer(cfg.Proxy.AdminAddr, gw.Ready, metrics)
 	go func() { _ = admin.ListenAndServe() }()
 	defer func() { _ = admin.Close() }()
 
@@ -150,6 +175,16 @@ func newUpstream(cfg *config.Config, log *slog.Logger) (gateway.Upstream, func()
 		return nil, nil, err
 	}
 	return c, func() { _ = c.Close() }, nil
+}
+
+// redactURL drops any userinfo and query from a URL before it is logged.
+func redactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "(unparseable)"
+	}
+	u.User, u.RawQuery, u.Fragment = nil, "", ""
+	return u.String()
 }
 
 func reloadEvent(rec core.PolicyReloadRecord) string {

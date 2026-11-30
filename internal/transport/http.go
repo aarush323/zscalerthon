@@ -164,6 +164,7 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token, _ := s.cfg.TokenExtractor(r)
 	mcpHeaders := extractMCPHeaders(r.Header)
 	sessionID := mcpHeaders[mcp.HeaderSession]
+	traceParent, traceState := extractTraceContext(r.Header)
 	resp := &httpResponder{w: w}
 
 	if r.Method == http.MethodDelete {
@@ -212,12 +213,14 @@ func (s *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := gateway.Inbound{
-		Msg:        msg,
-		Header:     mcpHeaders,
-		HTTP:       true,
-		Token:      token,
-		SessionID:  sessionID,
-		ReceivedAt: receivedAt,
+		Msg:         msg,
+		Header:      mcpHeaders,
+		HTTP:        true,
+		Token:       token,
+		SessionID:   sessionID,
+		ReceivedAt:  receivedAt,
+		TraceParent: traceParent,
+		TraceState:  traceState,
 	}
 	s.handler.Handle(r.Context(), in, resp)
 }
@@ -322,6 +325,21 @@ func extractMCPHeaders(h http.Header) mcp.Header {
 		}
 	}
 	return out
+}
+
+// extractTraceContext returns the W3C trace context headers (PROXY D17). A repeated traceparent is invalid and
+// ignored, as the W3C specification requires; repeated tracestate headers are joined. The gateway parses both
+// strictly; oversized values are dropped here.
+func extractTraceContext(h http.Header) (traceParent, traceState string) {
+	tp := h.Values("Traceparent")
+	if len(tp) != 1 || len(tp[0]) > 55 {
+		return "", ""
+	}
+	ts := strings.Join(h.Values("Tracestate"), ",")
+	if len(ts) > 512 {
+		ts = ""
+	}
+	return strings.TrimSpace(tp[0]), ts
 }
 
 func extractBearerHeader(r *http.Request) (string, error) {

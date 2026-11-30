@@ -115,6 +115,9 @@ func (c *HTTPClient) sendOnce(ctx context.Context, req gateway.UpstreamRequest, 
 		return gateway.UpstreamResponse{}, fmt.Errorf("%w: build request: %v", gateway.ErrUpstreamUnavailable, err)
 	}
 	c.applyHeaders(httpReq, req.Header, req.Session)
+	if req.TraceParent != "" { // W3C trace context for the upstream hop; tracestate is never forwarded (PROXY D17)
+		httpReq.Header.Set("traceparent", req.TraceParent)
+	}
 
 	resp, err := c.client.Do(httpReq)
 	if err != nil {

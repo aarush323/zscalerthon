@@ -9,6 +9,9 @@ import (
 	"fmt"
 	"strconv"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+
 	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/detect/fields"
 	"github.com/aarush323/zscalerthon/internal/jsonrpc"
@@ -136,7 +139,10 @@ func (g *Gateway) forward(ctx context.Context, rc *reqCtx, m *jsonrpc.Message, o
 	if rc.session != nil {
 		session = rc.session.upstream
 	}
-	resp, err := g.d.Upstream.Send(ctx, UpstreamRequest{Principal: rc.principal, Era: rc.era, Session: session, Msg: &fwd, Header: upstreamHeaders(rc.era, &fwd)}, onNotify)
+	tp := traceParent(ctx)
+	fwd.Params = g.withMetaTraceParent(fwd.Params, tp)
+	resp, err := g.d.Upstream.Send(ctx, UpstreamRequest{Principal: rc.principal, Era: rc.era, Session: session, Msg: &fwd, Header: upstreamHeaders(rc.era, &fwd),
+		TraceParent: tp}, onNotify)
 	if err != nil {
 		return resp, err
 	}
@@ -185,10 +191,8 @@ func verdictMeta(v core.Verdict, decisionID string) map[string]any {
 
 // audit fills the common fields and appends a record; it never uses a cancellable context (PROXY D13).
 func (g *Gateway) audit(ctx context.Context, rc *reqCtx, in core.AuditInput) error {
-	if g.d.Audit == nil {
-		return nil
-	}
 	in.DecisionID = rc.decision
+	in.TraceID, in.SpanID = rc.traceID, rc.spanID
 	in.At = g.d.Now()
 	in.Principal = rc.principal
 	if in.MCPMethod == "" && rc.msg != nil {
@@ -203,11 +207,31 @@ func (g *Gateway) audit(ctx context.Context, rc *reqCtx, in core.AuditInput) err
 	if in.Verdict != nil && len(in.Signals) == 0 {
 		in.Signals = nil
 	}
+	if g.d.Audit == nil {
+		g.observe(rc, in, g.d.Now().Sub(rc.start))
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), auditBudget)
 	defer cancel()
-	_, err := g.d.Audit.Append(ctx, in)
+	_, sp := g.stage(ctx, rc, "audit")
+	t0 := g.d.Now()
+	receipt, err := g.d.Audit.Append(ctx, in)
+	end := g.d.Now()
+	g.d.Metrics.Stage("audit", end.Sub(t0))
 	if err != nil {
 		g.d.Log.Error("audit append failed", "err", err.Error())
+		g.d.Metrics.AuditAppendFailed()
 	}
+	if rc.traced {
+		sp.SetAttributes(attribute.String(attrAuditKind, string(in.Kind)))
+		if err != nil {
+			sp.SetStatus(codes.Error, "audit append failed")
+		} else {
+			sp.SetAttributes(attribute.Int64(attrAuditSeq, receipt.Seq))
+			rc.span.SetAttributes(attribute.Int64(attrAuditSeq, receipt.Seq))
+		}
+	}
+	sp.End()
+	g.observe(rc, in, end.Sub(rc.start))
 	return err
 }

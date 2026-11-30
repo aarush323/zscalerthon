@@ -3,6 +3,7 @@ bench/datasets/raw/
 bench/datasets/repos/
 bench/datasets/corpus.jsonl
 bench/datasets/benign.jsonl
+bench/datasets/public_payloads.jsonl
 bench/datasets/cache/
 bench/datasets/splits/
 bench/suites-local/

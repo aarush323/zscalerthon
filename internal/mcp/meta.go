@@ -14,6 +14,9 @@ const (
 	MetaLogLevel           = "io.modelcontextprotocol/logLevel"
 	MetaSubscriptionID     = "io.modelcontextprotocol/subscriptionId"
 	MetaProgressToken      = "progressToken"
+	// W3C trace context carried in _meta (PROXY D17), for transports without HTTP headers.
+	MetaTraceParent = "traceparent"
+	MetaTraceState  = "tracestate"
 )
 
 // RequestMeta is what the broker reads from a request's params._meta.

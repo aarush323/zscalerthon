@@ -77,8 +77,8 @@ To eliminate IEEE-754 floating-point canonicalization edge cases by construction
 | `time_ms` | `int64` | Yes | Unix epoch milliseconds (mirrors OCSF `time`). |
 | `kind` | `string` | Yes | One of the `kind` values above. |
 | `broker_id` | `string` | Yes | Stable broker instance identifier (`ZT_BROKER_ID`, default hostname/container ID). |
-| `trace_id` | `string` | Yes | Relayed W3C `traceparent` trace ID if present, else `""` ([PROXY D17](PROXY.md)). |
-| `span_id` | `string` | Yes | Broker-generated span ID ([PROXY D17](PROXY.md)). |
+| `trace_id` | `string` | Yes | Trace ID of the agent's W3C trace context (header or `_meta`) if valid, else the broker's root trace for a traced `tools/call`, else `""` ([PROXY D17](PROXY.md)). |
+| `span_id` | `string` | Yes | The broker's `tools/call` span ID when tracing is on, else `""` ([PROXY D17](PROXY.md)). |
 | `prev_hash` | `*string` | Yes | `null` for `seq == 1`; 64-char lowercase hex SHA-256 of `seq-1` for `seq > 1`. |
 | `principal` | `PrincipalRef` | Yes | `{ "agent_id", "token_jti", "token_kid", "session_id" }`. Empty strings if rejected before identity. |
 | `mcp_method` | `string` | Yes | MCP JSON-RPC method (e.g., `"tools/call"`), `""` for lifecycle records. |

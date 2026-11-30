@@ -72,8 +72,10 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 			leafExternal := dests.External()
 			f, s, sigs := e.structuralSignals(lv, dc, leafExternal, false)
 			comps[i].Structural, trip[i] = s, f.Tripwire()
-			analysis := dc.Agent != nil && dc.Agent.AnalysesUntrustedContent
-			quoted[i], evasive[i] = analysis || structural.QuotedOnly(lv.views.Norm), f.Evasion
+			// Only instructions that sit inside quotes are damped, for every role: an analysis role (the security
+			// investigator) still gets a log line that is itself an instruction quarantined (it used to be damped
+			// for every leaf, which let every injected log through).
+			quoted[i], evasive[i] = structural.QuotedOnly(lv.views.Norm), f.Evasion
 			features[i] = strings.Join(f.Names(), "; ")
 			out.Signals = append(out.Signals, sigs...)
 		}

@@ -29,6 +29,11 @@ func TestRulesCatchEachViolation(t *testing.T) {
 		{"broker binary must not depend on bench", Package{ImportPath: mod + "/cmd/broker", Deps: []string{mod + "/bench/runner"}}, 1},
 		{"zt-bench may depend on sim", Package{ImportPath: mod + "/cmd/zt-bench", Imports: []string{mod + "/sim/server"}, Deps: []string{mod + "/sim/server"}}, 0},
 		{"prefix is not containment", Package{ImportPath: mod + "/internal/corex", Imports: []string{"os"}}, 0},
+		{"gateway must not import telemetry", Package{ImportPath: mod + "/internal/gateway", Imports: []string{mod + "/internal/telemetry"}}, 1},
+		{"gateway may use the trace API", Package{ImportPath: mod + "/internal/gateway", Imports: []string{"go.opentelemetry.io/otel/trace"}}, 0},
+		{"upstream must not import the OTel SDK", Package{ImportPath: mod + "/internal/upstream", Imports: []string{"go.opentelemetry.io/otel/sdk/trace"}}, 1},
+		{"broker must not import an exporter", Package{ImportPath: mod + "/cmd/broker", Imports: []string{"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"}}, 1},
+		{"telemetry may import the exporter", Package{ImportPath: mod + "/internal/telemetry", Imports: []string{"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"}}, 0},
 	}
 	for _, c := range cases {
 		if got := Check(mod, []Package{c.pkg}); len(got) != c.want {

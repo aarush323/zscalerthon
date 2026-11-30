@@ -237,8 +237,17 @@ Any source marked `untrusted` (email, web, tickets, uploads) is in the right-han
 | `ZT_CALL_TIMEOUT` | `28s` | per-call deadline |
 | `ZT_QUARANTINE_DIR`, `ZT_QUARANTINE_MAX_BYTES` | `/var/lib/zt/quarantine`, `256MiB` | quarantine store |
 | `ZT_SHUTDOWN_GRACE` | `10s` | drain time |
-| `ZT_ADMIN_ADDR` | `127.0.0.1:9090` | `/healthz`, `/readyz`, `/metrics` (read-only) |
+| `ZT_ADMIN_ADDR` | `127.0.0.1:9090` | `/healthz`, `/readyz`, `/metrics` (read-only; JSON, or Prometheus text by `Accept`, D17) |
 | `ZT_LOG_LEVEL` | `info` | slog level |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset (tracing off) | OTLP/HTTP base URL; `/v1/traces` is appended. Unset: no tracer, no exporter, no network (D17) |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | unset | full traces URL, used as-is; overrides the base URL |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` / `_TRACES_PROTOCOL` | `http/protobuf` | `http/protobuf` or `http/json`; `grpc` refuses to start |
+| `OTEL_EXPORTER_OTLP_HEADERS` / `_TRACES_HEADERS` | empty | `k=v,…` (percent-encoded) export headers, e.g. collector credentials; never logged |
+| `OTEL_EXPORTER_OTLP_TIMEOUT` / `_TRACES_TIMEOUT` | `10000` | export timeout, ms |
+| `OTEL_SERVICE_NAME` | `zt-broker` | `service.name` resource attribute (`service.instance.id` = broker ID) |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG` | `always_on`, `1` | `always_on`, `always_off`, `traceidratio`, `parentbased_*`; default ignores the agent's sampled flag (D17) |
+| `OTEL_TRACES_EXPORTER` | `otlp` | `none` turns tracing off |
+| `OTEL_SDK_DISABLED` | `false` | `true` turns tracing off |
 
 Audit variables: [AUDIT.md](AUDIT.md) D10. A `sandbox` config adapter maps the organisers' variable names onto these if they fix their own; nothing else reads the environment. Missing required variables → refuse to start, naming each.
 
@@ -246,8 +255,18 @@ Audit variables: [AUDIT.md](AUDIT.md) D10. A `sandbox` config adapter maps the o
 - **`/readyz` is 200 only when:** the signed policy is loaded, JWKS loaded, audit writer healthy, ML models warmed up, and the initial pin fetch succeeded. `/healthz` is process liveness only.
 - **Graceful shutdown** (`SIGTERM`/`SIGINT`): `/readyz` false; stop accepting connections; send closing results on open `subscriptions/listen` streams; drain in-flight RPCs for up to `ZT_SHUTDOWN_GRACE`; the audit writer flushes and signs a final checkpoint; stdio children are shut down per D3.
 - **Logs:** `log/slog` JSON to stderr through a redacting `LogValuer`; arguments and results appear only as hashes and signal names.
-- **Metrics:** HDR histograms per stage and end to end, timestamps taken at request receipt (no coordinated omission), exposed on the admin port.
-- **Trace context:** `_meta` `traceparent`/`tracestate` relayed; the broker's span ID goes into the audit record.
+- **Metrics (admin `/metrics`, read-only, `GET`/`HEAD`):** content-negotiated on one path, so a stock Prometheus scrape config works and existing JSON clients keep working. An `Accept` header naming `text/plain` or `application/openmetrics-text` (every Prometheus-compatible scraper sends one) gets the Prometheus text format 0.0.4; anything else (no `Accept`, `*/*`, `application/json`, or `application/json` listed first) gets JSON. The JSON view keeps the SOC dashboard's shape: `{"stages":{"<stage>":{"p50","p99","max","count","total"}},"end_to_end":{…},"window_seconds":60,"counters":{…}}`, microseconds, from HDR histograms over the last 30–60 s; the SOC fetcher asks for `application/json` explicitly.
+  - Counters: `zt_calls_total{agent,tool,decision,outcome}` (tools/call, final decision), `zt_refusals_total{code}` (agent-facing refusal code, incl. withheld results), `zt_detector_signals_total{family}`, `zt_policy_reloads_total{result="ok"|"failed"}`, `zt_audit_append_failures_total`.
+  - Histograms (seconds, buckets 1 ms … 30 s: 0.001, 0.0025, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30): `zt_call_duration_seconds` (receipt to final audit record) and `zt_stage_duration_seconds{stage}` for `identity`, `protocol`, `policy`, `req_detect`, `decide`, `step_up`, `upstream`, `resp_detect` (the audit record's `stage_us`) and `audit` (each append). Sub-millisecond stages land in the first bucket; the JSON view has the µs quantiles.
+  - Labels are bounded: `agent` is the verified agent ID only if the policy knows the agent, `tool` is the requested name only if it is in the catalogue (else `_unknown`; the requested name is caller-controlled), and each counter holds at most 1,024 label sets (then `_overflow`), values truncated to 128 bytes. No label carries arguments, results or tokens.
+  - Writer: hand-written exposition in `internal/telemetry`, checked against the official `prometheus/common/expfmt` parser in tests (test-only dependency). Why not `client_golang`: seven fixed families do not justify its extra runtime modules (`client_model`, `common`, `procfs`, `perks`, …) in the broker; the format is a page of code and the parser test pins it.
+- **Tracing (OpenTelemetry, off unless `OTEL_EXPORTER_OTLP_ENDPOINT` or `…_TRACES_ENDPOINT` is set):** one server span per `tools/call` (`tools/call <tool>`, started at request receipt) with child spans `identity`, `protocol`, `req_detect`, `policy`, `decide`, `step_up` (only when it runs), `upstream` (client kind), `resp_detect`, `audit` (one per append). Exported over OTLP/HTTP by the official Go SDK (`go.opentelemetry.io/otel` v1.47.0) through a batch processor (queue 2,048, batch 512, 5 s): export is off the request path and a full queue drops spans, so an unreachable collector costs traces, never calls. The exporter has its own HTTP client (no proxy from the environment, no redirects).
+  - Attributes are identifiers and enums only: `mcp.method.name`, `gen_ai.tool.name` (catalogued name or `_unknown`), `zt.agent.id`, `zt.decision`, `zt.outcome`, `zt.risk_milli`, `zt.policy.version`, `zt.decision_id`, `zt.audit.seq` (and `zt.audit.kind` on audit spans), `zt.response_action`, `zt.broker.id`. Never arguments, results, tokens, secrets or matched values; a test scans every attribute, name, status and event of a traced call for the call's argument and result content.
+  - Disabled means no tracer: the gateway creates no spans (`Deps.Tracer == nil`), so the cost is a nil check and the trace-context parse below.
+- **Trace context (W3C):** the parent is the agent's `traceparent`/`tracestate` HTTP headers, else `params._meta.traceparent`/`tracestate` (stdio, or clients that only use `_meta`). Values are untrusted: parsed strictly by the W3C propagator, malformed or repeated `traceparent` ignored, `traceparent` > 55 bytes or `tracestate` > 512 bytes dropped; never identity. Upstream gets a `traceparent` header for the hop: the broker's `upstream` span when tracing is on, else the agent's value unchanged (relay). An inbound `_meta.traceparent` is rewritten to the broker's span when tracing is on (never added). The agent's `tracestate` is never sent upstream as a header (it is free-form, agent-chosen data); a `_meta.tracestate` stays in the relayed params as before. The default sampler is `always_on`, not OTel's `parentbased_always_on`, so an agent cannot switch tracing of its own calls off with the sampled flag.
+  - **Audit join:** every audit record of a `tools/call` carries `trace_id` (the agent's trace, or the broker's root when the agent sent none) and `span_id` (the broker's `tools/call` span; `""` when tracing is off, since no broker span exists). `zt.decision_id` and `zt.audit.seq` on the span point back to the record.
+  - **Environment:** `internal/config` reads every `OTEL_*` variable above and passes each setting explicitly, which overrides the SDK's own environment defaults. The SDK still merges `OTEL_RESOURCE_ATTRIBUTES` into the resource itself; that is the one variable read outside `internal/config`.
+  - `archcheck` allows the OTel SDK and exporter imports only in `internal/telemetry`; the gateway uses the trace API and must not import `internal/telemetry`.
 
 ### D18. Package layout and dependency rule
 ```
@@ -268,6 +287,7 @@ internal/session      cross-call state store                 (DETECT.md §8)
 internal/decide       decision engine + explanations (pure)  (DECISIONS.md)
 internal/approve      approvers (sandbox HTTP, deny)
 internal/audit        writer, chain, checkpoints             (AUDIT.md)
+internal/telemetry    metrics registry + /metrics, OTLP trace export (D17)
 internal/archcheck    import-graph test enforcing this table
 ```
 `core`, `jsonrpc`, `mcp`, `decide` import nothing that does I/O; `gateway` depends only on consumer-side interfaces; only `cmd/broker` wires concrete types. Enforced by `archcheck` and `depguard`.

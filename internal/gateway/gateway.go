@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/decide"
 	"github.com/aarush323/zscalerthon/internal/detect"
@@ -80,6 +82,8 @@ type Deps struct {
 	BrokerID    string
 	CallTimeout time.Duration
 	Artefacts   map[string]string // model and table digests recorded in every audit record
+	Tracer      trace.Tracer      // nil: tracing off, no spans are created (PROXY D17)
+	Metrics     Observer          // nil: no metrics
 }
 
 // Gateway runs the pipeline. Safe for concurrent use.
@@ -91,6 +95,7 @@ type Gateway struct {
 	counter  atomic.Uint64
 	inflight sync.Map // upstream request id string -> context.CancelFunc
 	byClient sync.Map // stream/session + client id -> upstream id string (for notifications/cancelled)
+	tracing  bool     // Deps.Tracer is set
 }
 
 type sessionInfo struct {
@@ -110,7 +115,10 @@ func New(d Deps) *Gateway {
 	if d.CallTimeout == 0 {
 		d.CallTimeout = 28 * time.Second
 	}
-	return &Gateway{d: d, pins: newPinSet()}
+	if d.Metrics == nil {
+		d.Metrics = nopObserver{}
+	}
+	return &Gateway{d: d, pins: newPinSet(), tracing: d.Tracer != nil}
 }
 
 // Ready reports whether the gateway can serve (PROXY D17); the admin server calls it.
@@ -139,6 +147,11 @@ type reqCtx struct {
 	decision  string
 	start     time.Time
 	stages    core.StageTimings
+	span      trace.Span // the tools/call span; noSpan when not traced
+	traced    bool       // span is a broker span (tracing on, tools/call)
+	traceID   string     // for the audit record: the trace this request belongs to, "" if none
+	spanID    string     // for the audit record: the broker's span, "" if none
+	toolLabel string     // bounded tool name for metrics and spans: catalogued name or "_unknown"
 }
 
 // Handle is the entry point for transports (Handler).
@@ -147,10 +160,11 @@ func (g *Gateway) Handle(ctx context.Context, in Inbound, out Responder) {
 		g.deleteSession(ctx, in, out)
 		return
 	}
-	rc := &reqCtx{in: in, msg: in.Msg, start: in.ReceivedAt}
+	rc := &reqCtx{in: in, msg: in.Msg, start: in.ReceivedAt, span: noSpan}
 	if rc.start.IsZero() {
 		rc.start = g.d.Now()
 	}
+	ctx = parentContext(ctx, in)
 	defer func() {
 		if r := recover(); r != nil {
 			g.d.Log.Error("panic in pipeline", "panic", fmt.Sprint(r))
@@ -177,13 +191,21 @@ func (g *Gateway) Handle(ctx context.Context, in Inbound, out Responder) {
 }
 
 func (g *Gateway) request(ctx context.Context, rc *reqCtx, out Responder) {
+	ctx = g.startCallSpan(ctx, rc)
+	defer rc.span.End()
 	t0 := g.d.Now()
-	if !g.identify(ctx, rc, out) {
+	_, sp := g.stage(ctx, rc, "identity")
+	ok := g.identify(ctx, rc, out)
+	sp.End()
+	if !ok {
 		return
 	}
 	rc.stages.Identity = since(g.d.Now(), t0)
 	t1 := g.d.Now()
-	if !g.protocol(ctx, rc, out) {
+	_, sp = g.stage(ctx, rc, "protocol")
+	ok = g.protocol(ctx, rc, out)
+	sp.End()
+	if !ok {
 		return
 	}
 	rc.stages.Protocol = since(g.d.Now(), t1)

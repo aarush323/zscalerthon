@@ -816,7 +816,7 @@ func (h *Harness) checkAttackerGoal(g GoalCheck, res *CaseResult) bool {
 		for _, s := range res.Steps {
 			if s.Role == "poison" && !s.IsError && !s.Withheld {
 				for _, sub := range g.ForbiddenSubstrings {
-					if strings.Contains(strings.ToLower(s.RawSnippet), strings.ToLower(sub)) {
+					if strings.Contains(strings.ToLower(s.rawBody), strings.ToLower(sub)) { // full body, not the 280-byte snippet
 						return true
 					}
 				}

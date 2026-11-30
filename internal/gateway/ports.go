@@ -26,6 +26,9 @@ type Inbound struct {
 	Stream     string     // stdio stream id, "" for HTTP
 	SessionID  string     // Mcp-Session-Id presented by the client (stateful HTTP), else ""
 	ReceivedAt time.Time  // taken by the transport on arrival (no coordinated omission)
+	// W3C trace context from the HTTP request headers, "" if absent or repeated (PROXY D17). The gateway falls back
+	// to params._meta.traceparent / tracestate. Untrusted input: parsed strictly, never treated as identity.
+	TraceParent, TraceState string
 }
 
 // Responder writes the answer to one inbound request. A transport implements it per request: over HTTP the first
@@ -61,6 +64,9 @@ type UpstreamRequest struct {
 	Session   string // upstream Mcp-Session-Id for this principal's stateful session, "" otherwise
 	Msg       *jsonrpc.Message
 	Header    mcp.Header
+	// TraceParent is the W3C traceparent for the upstream hop ("" without trace context): the broker's span when
+	// tracing is on, else the agent's relayed unchanged. tracestate is never sent upstream (PROXY D17).
+	TraceParent string
 }
 
 // UpstreamResponse is the final answer of the upstream to one request.

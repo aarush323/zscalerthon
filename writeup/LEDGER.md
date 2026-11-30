@@ -108,6 +108,13 @@ Raw material for the proposal (5 pages), the evaluation report, the video and th
 - **Ours:** the response is sent only after the audit append returns; a failed append blocks the call and marks the broker not-ready. [PROXY D13](../techspec/PROXY.md)
 - **Status:** designed.
 
+### L37. Standard observability without new exposure
+- **Others:** docker/mcp-gateway wraps each tool call in OpenTelemetry spans and metrics, outside the policy gate so denials stay observable ([`pkg/gateway/tool_policy.go:60-99`](https://github.com/docker/mcp-gateway/blob/4b5180c5ba8e/pkg/gateway/tool_policy.go#L60-L99), via [mcp-proxy-engineering](../research/mcp-proxy-engineering.md)). Which attributes it records, and whether it honours a caller's sampled flag: not documented in our notes.
+- **Gap:** in a security broker the agent is untrusted, so its trace headers, tool names and sampled flag are attacker input. Copying them into spans, metric labels or the upstream request would open a side channel, unbounded label growth, or a way to switch tracing off.
+- **Ours:** one span per `tools/call` with a child per pipeline stage, exported over OTLP/HTTP only when an endpoint is set; attributes are IDs and enums only; `trace_id`/`span_id` in every audit record of the call join traces to the log. Upstream gets `traceparent` only (never the agent's `tracestate`). Default sampler ignores the agent's sampled flag. Prometheus text and the existing JSON view share the read-only, loopback admin `/metrics`; labels are limited to known agents and catalogued tools, capped at 1,024 series per counter. [PROXY D16, D17](../techspec/PROXY.md)
+- **Proof:** `internal/telemetry` tests: span tree, audit join and a scan of every span attribute for the call's argument and result content (`TestTracedCall`), `traceparent` to upstream with and without tracing (`TestTracedCall`, `TestMetaTraceContext`, `TestTracingOff`), exposition parsed by the official Prometheus parser (`TestPrometheusFormat`), series cap (`TestSeriesAreBounded`). Perf harness (`zt-bench perf`, 256 tokens, detectors off), quiet runs: overhead p50 1.84–1.96 ms before, 1.90–2.00 ms after with tracing off; the difference is inside run-to-run spread. `BenchmarkCall`: tracing on adds about 70 allocations (~12 KB) per call.
+- **Status:** built, measured.
+
 ---
 
 ## Detection

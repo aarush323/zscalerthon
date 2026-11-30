@@ -6,6 +6,8 @@ import (
 	"errors"
 	"time"
 
+	"go.opentelemetry.io/otel/codes"
+
 	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/decide"
 	"github.com/aarush323/zscalerthon/internal/detect"
@@ -64,6 +66,10 @@ func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
 	}
 	sv := g.sessionView(rc.principal.Scope)
 	c.tool, _ = rc.snap.Tool(c.p.Name)
+	rc.toolLabel = unknownLabel
+	if c.tool != nil { // only catalogued names reach metrics and traces: the requested name is caller-controlled
+		rc.toolLabel = c.p.Name
+	}
 	c.allow = rc.agent.AllowTools[c.p.Name]
 	c.dctx = detect.Context{Snap: rc.snap, Agent: rc.agent, Tool: c.tool, ToolNames: g.pins.Names(), Session: sv, Now: g.d.Now()}
 
@@ -85,7 +91,9 @@ func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionVie
 		c.signals = append(c.signals, core.Signal{ID: id, Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true, Rule: "pins/" + pin.Hash[:12]})
 	}
 	t0 := g.d.Now()
+	_, sp := g.stage(ctx, rc, "req_detect")
 	req, err := g.d.Detect.Request(ctx, c.p.Arguments, c.dctx)
+	sp.End()
 	rc.stages.ReqDetect = since(g.d.Now(), t0)
 	if err != nil { // deterministic detectors fail closed (PROXY D14)
 		c.signals = append(c.signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1})
@@ -98,8 +106,10 @@ func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionVie
 	var args map[string]any
 	_ = unmarshal(c.p.Arguments, &args)
 	t1 := g.d.Now()
+	_, sp = g.stage(ctx, rc, "policy")
 	ev := rc.snap.Evaluate(policy.EvalRequest{AgentID: rc.principal.AgentID, ToolName: c.p.Name, Args: args, ActClaim: rc.principal.Actor,
 		UntrustedContentSeen: sv.UntrustedContent, DestinationExternal: req.External, Now: g.d.Now()})
+	sp.End()
 	rc.stages.Policy = since(g.d.Now(), t1)
 	if c.tool != nil {
 		c.facts = rc.snap.ToolFactsFor(c.tool, ev.ResolvedClass, ev.ClassExact)
@@ -115,8 +125,10 @@ func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionVie
 		pf.Impact = c.tool.ImpactOverride
 	}
 	t2 := g.d.Now()
+	_, sp = g.stage(ctx, rc, "decide")
 	c.verdict = g.d.Decide.Decide(decide.Facts{Phase: decide.Request, AgentID: rc.principal.AgentID, Tool: c.facts, Policy: pf,
 		Signals: c.signals, Session: sv, External: req.External})
+	sp.End()
 	rc.stages.Decide = since(g.d.Now(), t2)
 
 	switch c.verdict.Outcome {
@@ -140,6 +152,8 @@ func (g *Gateway) stepUp(ctx context.Context, c *call, sv core.SessionView, args
 	}
 	actx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
+	_, sp := g.stage(ctx, rc, "step_up")
+	defer sp.End()
 	t0 := g.d.Now()
 	var rules []string
 	for _, r := range c.verdict.Rules {
@@ -213,7 +227,12 @@ func (g *Gateway) forwardCall(ctx context.Context, c *call, out Responder, sv co
 	uctx, cancel := context.WithDeadline(ctx, rc.start.Add(g.d.CallTimeout-upstreamReserve))
 	defer cancel()
 	t0 := g.d.Now()
+	uctx, sp := g.stage(uctx, rc, "upstream")
 	resp, err := g.forward(uctx, rc, fwd, func(n *jsonrpc.Message) error { return out.Notify(ctx, g.scanNotification(ctx, c, n)) })
+	if err != nil {
+		sp.SetStatus(codes.Error, "upstream failed")
+	}
+	sp.End()
 	rc.stages.Upstream = since(g.d.Now(), t0)
 	if err != nil {
 		g.upstreamFailed(ctx, c, out, err)
@@ -250,7 +269,9 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	sctx, cancel := context.WithTimeout(ctx, responseScanBudg)
 	defer cancel()
 	t0 := g.d.Now()
+	_, sp := g.stage(ctx, rc, "resp_detect")
 	rres, err := g.d.Detect.Response(sctx, clean, c.dctx)
+	sp.End()
 	rc.stages.RespDetect = since(g.d.Now(), t0)
 	if err != nil {
 		return nil, withheldVerdict("availability.detector_timeout"), false
@@ -273,6 +294,14 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	case core.ActionSanitize:
 		for _, p := range rv.QuarantinePaths {
 			rv.Delta.FlagDests = append(rv.Delta.FlagDests, rres.Destinations[p]...)
+		}
+	}
+	// A leaf labelled as an injection (fused score at the label threshold, after quoted-speech damping) names the
+	// attacker's destinations too, even when it was delivered rather than quarantined (TRACKER F4).
+	label := g.d.Decide.Tables().TMonitorResp
+	for _, l := range rres.Leaves {
+		if l.Tripwire || l.Score >= label {
+			rv.Delta.FlagDests = append(rv.Delta.FlagDests, rres.Destinations[l.Path]...)
 		}
 	}
 	if rv.Action != core.ActionWithhold && rres.Taint != nil {

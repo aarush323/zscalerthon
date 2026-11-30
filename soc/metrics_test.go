@@ -1,6 +1,12 @@
 package soc
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/aarush323/zscalerthon/internal/telemetry"
+)
 
 func TestParseMetrics(t *testing.T) {
 	t.Run("json", func(t *testing.T) {
@@ -28,4 +34,23 @@ func TestParseMetrics(t *testing.T) {
 			t.Fatalf("empty body produced %+v", got)
 		}
 	})
+}
+
+// TestParseBrokerMetrics keeps the dashboard and the broker's /metrics JSON view in step (PROXY D17).
+func TestParseBrokerMetrics(t *testing.T) {
+	m := telemetry.NewMetrics()
+	m.Stage("decide", 120*time.Microsecond)
+	m.Stage("upstream", 4*time.Millisecond)
+	m.CallFinished("finance", "kb_search", "ALLOW", "executed", 5*time.Millisecond)
+	body, err := json.Marshal(m.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := parseMetrics(body)
+	if len(got) != 2 || got[0].Stage != "decide" || got[1].Stage != "upstream" {
+		t.Fatalf("parsed stages = %+v from %s", got, body)
+	}
+	if got[0].P50US < 115 || got[0].P50US > 125 || got[1].P99US < 3900 || got[1].P99US > 4100 {
+		t.Fatalf("quantiles = %+v", got)
+	}
 }

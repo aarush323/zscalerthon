@@ -54,6 +54,8 @@ func (f *metricsFetcher) refresh(ctx context.Context) {
 		f.set(LatencyStatus{Source: f.url, Detail: "invalid metrics URL", Stages: []StageLatency{}})
 		return
 	}
+	// The broker serves JSON unless the client asks for Prometheus text (PROXY D17); ask explicitly.
+	req.Header.Set("Accept", "application/json")
 	resp, err := f.client.Do(req)
 	if err != nil {
 		f.set(LatencyStatus{Source: f.url, Detail: "metrics unreachable", Stages: []StageLatency{}})

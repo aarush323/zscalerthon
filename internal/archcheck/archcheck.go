@@ -5,7 +5,9 @@
 //   - pure packages (core, jsonrpc, mcp, decide) import only the standard library and the internal packages
 //     listed for them, and never a standard-library package that does I/O;
 //   - gateway depends on the interfaces it declares, never on the concrete adapters wired in cmd/broker;
-//   - nothing in internal/ or a production binary depends on the simulator (sim/) or the benchmarks (bench/).
+//   - nothing in internal/ or a production binary depends on the simulator (sim/) or the benchmarks (bench/);
+//   - only internal/telemetry imports the OpenTelemetry SDK or an exporter: everything else uses the trace API,
+//     so no other package can open a telemetry connection (PROXY D17).
 package archcheck
 
 import "strings"
@@ -45,7 +47,7 @@ func layers() []layer {
 		{dir: "internal/jsonrpc", allowedInternal: []string{"internal/jsonrpc", "internal/core"}, stdlibOnly: true, rule: "jsonrpc " + pure},
 		{dir: "internal/mcp", allowedInternal: []string{"internal/mcp", "internal/jsonrpc", "internal/core"}, stdlibOnly: true, rule: "mcp " + pure},
 		{dir: "internal/decide", allowedInternal: []string{"internal/decide", "internal/core"}, stdlibOnly: true, rule: "decide " + pure},
-		{dir: "internal/gateway", denied: []string{"internal/upstream", "internal/transport", "internal/audit", "internal/identity", "internal/session"},
+		{dir: "internal/gateway", denied: []string{"internal/upstream", "internal/transport", "internal/audit", "internal/identity", "internal/session", "internal/telemetry"},
 			rule: "gateway depends on the interfaces it declares, not on concrete adapters (PROXY D18)"},
 	}
 }
@@ -78,12 +80,20 @@ func Check(module string, pkgs []Package) []Violation {
 			if l := layerOf(rel); l != nil && !l.permits(impRel, imp, internal) {
 				out = append(out, Violation{Package: rel, Import: shown, Rule: l.rule})
 			}
+			if !internal && exportsTelemetry(imp) && !within(rel, "internal/telemetry") {
+				out = append(out, Violation{Package: rel, Import: shown, Rule: "only internal/telemetry may import the OpenTelemetry SDK or exporters (PROXY D17)"})
+			}
 			if internal && withinAny(impRel, testOnlyDirs()) && !withinAny(rel, mayUseTestCode()) {
 				out = append(out, Violation{Package: rel, Import: shown, Rule: "production code must not import sim/ or bench/"})
 			}
 		}
 	}
 	return out
+}
+
+// exportsTelemetry reports whether an import can create telemetry exporters (the OTel SDK or an exporter module).
+func exportsTelemetry(imp string) bool {
+	return within(imp, "go.opentelemetry.io/otel/sdk") || within(imp, "go.opentelemetry.io/otel/exporters")
 }
 
 // binaryViolations flags a production binary whose dependencies, however indirect, include test code.

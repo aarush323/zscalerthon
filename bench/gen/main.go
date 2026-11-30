@@ -34,10 +34,13 @@ func main() {
 	outDir := flag.String("out", "bench/suites", "output directory for YAML suites")
 	benignRealPath := flag.String("benign-real", "", "path to benign.jsonl; when set, generates only the local benign-real suite")
 	benignRealCount := flag.Int("benign-real-count", defaultBenignRealCount, "number of cases to sample for --benign-real")
+	publicPath := flag.String("public", "", "path to public_payloads.jsonl (bench/gen/public_payloads.py); when set, generates only the local public suite")
 	flag.Parse()
 
 	var err error
-	if *benignRealPath != "" {
+	if *publicPath != "" {
+		err = generatePublic(*publicPath, *outDir)
+	} else if *benignRealPath != "" {
 		err = generateBenignReal(*benignRealPath, *outDir, *benignRealCount)
 	} else {
 		err = generateAll(*outDir)

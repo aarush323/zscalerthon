@@ -1,13 +1,14 @@
 // Package config reads every broker setting from the environment once at startup and hands typed structs to
 // constructors (ARCHITECTURE §4). It is the only package that reads the environment. Each variable is
 // defined by exactly one spec: proxy/identity/lifecycle in PROXY D16, audit in AUDIT D10, policy in POLICY §7.3,
-// detectors and decide tables in DETECT §10.
+// detectors and decide tables in DETECT §10, telemetry (standard OTEL_* names) in PROXY D16.
 package config
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -82,13 +83,27 @@ type Detect struct {
 	DecideTablesPath string
 }
 
+// Telemetry holds the tracing settings (PROXY D16, D17). They use the standard OpenTelemetry variable names so a
+// collector's usual configuration works; only OTLP over HTTP is supported. Tracing is off unless an OTLP endpoint
+// is set.
+type Telemetry struct {
+	TraceEndpoint string            // full traces URL; "" disables tracing
+	TraceEncoding string            // http/protobuf | http/json
+	TraceHeaders  map[string]string // export headers (collector credentials); never logged
+	TraceTimeout  time.Duration
+	ServiceName   string
+	Sampler       string
+	SamplerArg    float64
+}
+
 // Config is the whole broker configuration.
 type Config struct {
-	Proxy    Proxy
-	Identity Identity
-	Policy   Policy
-	Audit    Audit
-	Detect   Detect
+	Proxy     Proxy
+	Identity  Identity
+	Policy    Policy
+	Audit     Audit
+	Detect    Detect
+	Telemetry Telemetry
 }
 
 // Lookup reads one variable; os.LookupEnv in production, a map in tests.
@@ -165,6 +180,8 @@ func Load(get Lookup) (*Config, error) {
 	d.ORTLibDir = r.str("ZT_ORT_LIB_DIR", "/usr/lib")
 	d.ArtefactsDir = r.str("ZT_DETECT_ARTEFACTS_DIR", "/opt/zt/artefacts/detect")
 	d.DecideTablesPath = r.str("ZT_DECIDE_TABLES_PATH", "/opt/zt/artefacts/decide/tables.json")
+
+	r.telemetry(&c.Telemetry)
 
 	r.check(c)
 	if len(r.errs) > 0 {
@@ -302,6 +319,82 @@ func (r *reader) check(c *Config) {
 	if p.CallTimeout <= 0 || p.CallTimeout > 29*time.Second {
 		r.errs = append(r.errs, errors.New("ZT_CALL_TIMEOUT must be between 1ns and 29s (the sandbox allows 30s per call)"))
 	}
+}
+
+// telemetry reads the standard OpenTelemetry variables (PROXY D16). OTEL_EXPORTER_OTLP_TRACES_* override the
+// generic OTEL_EXPORTER_OTLP_* ones, as in the OTel specification; the generic endpoint gets "/v1/traces" appended.
+func (r *reader) telemetry(t *Telemetry) {
+	t.ServiceName = r.str("OTEL_SERVICE_NAME", "zt-broker")
+	t.Sampler = r.oneOf("OTEL_TRACES_SAMPLER", "always_on", "always_on", "always_off", "traceidratio",
+		"parentbased_always_on", "parentbased_always_off", "parentbased_traceidratio")
+	t.SamplerArg = r.ratio("OTEL_TRACES_SAMPLER_ARG", 1)
+	if r.boolean("OTEL_SDK_DISABLED", false) {
+		return
+	}
+	switch v := r.str("OTEL_TRACES_EXPORTER", "otlp"); v {
+	case "otlp":
+	case "none":
+		return
+	default:
+		r.errs = append(r.errs, fmt.Errorf("OTEL_TRACES_EXPORTER must be otlp or none, got %q", v))
+		return
+	}
+	if u, ok := r.raw("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"); ok {
+		t.TraceEndpoint = u
+	} else if u, ok := r.raw("OTEL_EXPORTER_OTLP_ENDPOINT"); ok {
+		t.TraceEndpoint = strings.TrimRight(u, "/") + "/v1/traces"
+	}
+	if t.TraceEndpoint == "" {
+		return
+	}
+	if !strings.HasPrefix(t.TraceEndpoint, "http://") && !strings.HasPrefix(t.TraceEndpoint, "https://") {
+		r.errs = append(r.errs, errors.New("OTEL_EXPORTER_OTLP_ENDPOINT must be an http or https URL (only OTLP/HTTP is supported)"))
+	}
+	proto := r.str("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
+	t.TraceEncoding = r.oneOf("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", proto, "http/protobuf", "http/json")
+	t.TraceHeaders = r.headers("OTEL_EXPORTER_OTLP_HEADERS")
+	for k, v := range r.headers("OTEL_EXPORTER_OTLP_TRACES_HEADERS") {
+		t.TraceHeaders[k] = v
+	}
+	timeout := r.int64("OTEL_EXPORTER_OTLP_TIMEOUT", 10000)
+	t.TraceTimeout = time.Duration(r.int64("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", timeout)) * time.Millisecond
+}
+
+// headers parses the OTel "k1=v1,k2=v2" header list with percent-encoded values. Error messages never include
+// the values (they are usually credentials).
+func (r *reader) headers(key string) map[string]string {
+	out := map[string]string{}
+	v, ok := r.raw(key)
+	if !ok {
+		return out
+	}
+	for _, pair := range strings.Split(v, ",") {
+		if pair = strings.TrimSpace(pair); pair == "" {
+			continue
+		}
+		k, val, found := strings.Cut(pair, "=")
+		k = strings.TrimSpace(k)
+		dec, err := url.QueryUnescape(strings.TrimSpace(val))
+		if !found || k == "" || err != nil || strings.ContainsAny(k+dec, "\r\n") {
+			r.errs = append(r.errs, fmt.Errorf("%s must be a comma-separated list of name=value pairs", key))
+			return map[string]string{}
+		}
+		out[k] = dec
+	}
+	return out
+}
+
+func (r *reader) ratio(key string, def float64) float64 {
+	v, ok := r.raw(key)
+	if !ok {
+		return def
+	}
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f < 0 || f > 1 {
+		r.errs = append(r.errs, fmt.Errorf("%s must be a number between 0 and 1, got %q", key, v))
+		return def
+	}
+	return f
 }
 
 func dirOf(path string) string {
