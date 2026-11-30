@@ -225,7 +225,15 @@ fi
 
 # ---------------------------------------------------------------------------------------------------------------
 say "3. The change is noticed: the tool leaves tools/list"
+# The edit reaches the simulator through a bind mount. Docker Desktop file sharing (most visibly for a repo on an
+# external volume) can serve the old bytes for a few seconds, so poll tools/list before deciding.
+i=0
 list_tools
+while lists_tool ledger_query && [ "$i" -lt 20 ]; do
+	i=$((i + 1))
+	sleep 1
+	list_tools
+done
 if lists_tool ledger_query; then
 	fail "the changed definition is still listed"
 else
