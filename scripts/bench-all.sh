@@ -18,6 +18,8 @@ bin=$(mktemp -d)/zt-bench
 models=${ZT_BENCH_MODELS:-models}
 arts=${ZT_BENCH_ARTEFACTS:-deploy/artefacts/detect}
 stack="--models-dir $models --ort-lib-dir models/lib --artefacts-dir $arts"
+# ZT_BENCH_TABLES evaluates a calibrated decide tables.json (TM-06) instead of the built-in thresholds.
+[ -n "${ZT_BENCH_TABLES:-}" ] && stack="$stack --tables $ZT_BENCH_TABLES"
 # ZT_BENCH_PURIFY=1 turns on sentence-level purification (ZT_PURIFY) for an A/B run.
 [ "${ZT_BENCH_PURIFY:-}" = 1 ] && stack="$stack --purify"
 

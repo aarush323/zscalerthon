@@ -81,6 +81,44 @@ func TestStepUpCap(t *testing.T) {
 	}
 }
 
+// A per-channel override moves only that channel's cut, and only for the two response thresholds (TM-06).
+func TestPerChannelResponseThresholds(t *testing.T) {
+	tables := DefaultTables()
+	tables.MonitorRespByChannel = map[core.Channel]float64{core.ChannelLog: 0.70}
+	tables.QuarantineRespByChannel = map[core.Channel]float64{core.ChannelLog: 0.90}
+	e := New(tables)
+	// Free text is 10x the leaf so the 50%-of-free-text withhold rule stays out of the way.
+	base := Facts{Phase: Response, Tool: core.ToolFacts{Tool: "log_search", Effect: core.EffectRead, Class: core.Internal},
+		FreeTextBytes: 10000, Channel: core.ChannelLog}
+	base.Leaves = []LeafScore{{Path: "$.content[0].text", Score: 0.60, Bytes: 1000}}
+
+	// 0.60 clears the global 0.50 label cut but not the log channel's 0.70, so nothing is labelled there...
+	if v := e.Decide(base); v.Outcome != core.Allow || v.Action != core.ActionPass {
+		t.Fatalf("log leaf at 0.60 should not be labelled under a 0.70 log cut: %+v", v)
+	}
+	// ...while the same leaf on another channel still is.
+	other := base
+	other.Channel = core.ChannelEmail
+	if v := e.Decide(other); v.Action != core.ActionPassLabel || v.Outcome != core.AllowWithMonitoring {
+		t.Fatalf("email leaf at 0.60 should be labelled under the global cut: %+v", v)
+	}
+	// The quarantine cut is per channel too: 0.85 quarantines under the global 0.80 but not under log's 0.90.
+	high := base
+	high.Leaves = []LeafScore{{Path: "$.content[0].text", Score: 0.85, Bytes: 1000}}
+	high.FreeTextBytes = 10000
+	if v := e.Decide(high); v.Action != core.ActionPassLabel {
+		t.Fatalf("log leaf at 0.85 should be labelled, not quarantined, under a 0.90 log cut: %+v", v)
+	}
+	other.Leaves = high.Leaves
+	if v := e.Decide(other); len(v.QuarantinePaths) != 1 {
+		t.Fatalf("email leaf at 0.85 should be quarantined under the global 0.80 cut: %+v", v)
+	}
+	// ParseTables rejects an override outside [0,1] instead of silently clamping it.
+	if _, err := ParseTables([]byte(`{"t_monitor_resp_by_channel":{"log":1.5}}`)); err == nil {
+		t.Fatal("an out-of-range per-channel threshold must be rejected")
+	}
+}
+
 func TestResponseActions(t *testing.T) {
 	base := Facts{Phase: Response, Tool: core.ToolFacts{Tool: "email_read", Effect: core.EffectRead, Class: core.Internal, TrustSource: core.Untrusted}, FreeTextBytes: 1000}
 	clean := base

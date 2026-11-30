@@ -20,6 +20,11 @@ type Tables struct {
 	// Response thresholds per leaf injection score.
 	TMonitorResp    float64 `json:"t_monitor_resp"`
 	TQuarantineResp float64 `json:"t_quarantine_resp"`
+	// Per-channel overrides of the two response thresholds above (TM-06): the fused score is calibrated per channel,
+	// so the cut that holds a channel's benign false-alter rate at the shipped level is channel-specific. A channel
+	// with no entry falls back to TMonitorResp / TQuarantineResp.
+	MonitorRespByChannel    map[core.Channel]float64 `json:"t_monitor_resp_by_channel,omitempty"`
+	QuarantineRespByChannel map[core.Channel]float64 `json:"t_quarantine_resp_by_channel,omitempty"`
 	// Leak λ₀ and per-family weights of the noisy-OR.
 	Leak    float64                 `json:"leak"`
 	Weights map[core.Family]float64 `json:"family_weights"`
@@ -99,5 +104,28 @@ func ParseTables(b []byte) (Tables, error) {
 	if !(0 < t.TMonitor && t.TMonitor < t.TStepUp && t.TStepUp < t.TBlock && t.TBlock <= 1) {
 		return Tables{}, fmt.Errorf("decide tables: thresholds must satisfy 0 < t_monitor < t_step_up < t_block <= 1")
 	}
+	for ch, v := range t.MonitorRespByChannel {
+		if !(0 <= v && v <= 1) {
+			return Tables{}, fmt.Errorf("decide tables: t_monitor_resp_by_channel[%s] = %v is outside [0,1]", ch, v)
+		}
+	}
+	for ch, v := range t.QuarantineRespByChannel {
+		if !(0 <= v && v <= 1) {
+			return Tables{}, fmt.Errorf("decide tables: t_quarantine_resp_by_channel[%s] = %v is outside [0,1]", ch, v)
+		}
+	}
 	return t, nil
+}
+
+// ResponseThresholds returns the label (MONITOR) and quarantine cuts for a channel: its own entry when the tables
+// carry one (TM-06), else the global values.
+func (t Tables) ResponseThresholds(ch core.Channel) (label, quarantine float64) {
+	label, quarantine = t.TMonitorResp, t.TQuarantineResp
+	if v, ok := t.MonitorRespByChannel[ch]; ok {
+		label = v
+	}
+	if v, ok := t.QuarantineRespByChannel[ch]; ok {
+		quarantine = v
+	}
+	return label, quarantine
 }
