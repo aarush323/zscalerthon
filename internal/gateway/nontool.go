@@ -146,6 +146,7 @@ func (g *Gateway) guardInputResponses(ctx context.Context, c *call, out Responde
 	}
 	c.verdict = v
 	c.signals = append(c.signals, signals...)
+	c.refusedPayload = payload
 	g.finishRefused(ctx, c, out)
 	return false
 }

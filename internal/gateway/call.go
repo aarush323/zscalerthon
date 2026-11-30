@@ -41,9 +41,13 @@ type call struct {
 	verdict core.Verdict
 	signals []core.Signal
 	stepUp  *core.StepUpRecord
-	quarSHA string       // SHA-256 of the quarantined original, filled when the result is quarantined (TM-36 P1)
-	out     Responder    // where request-scoped notifications go
-	notify  *notifyState // upstream-message state of this call (TM-10, TM-29)
+	quarSHA string // SHA-256 of the quarantined original, filled when the result is quarantined (TM-36 P1)
+	// refusedPayload, when set, is the request content that caused a refusal other than the tool arguments (an MRTR
+	// inputResponses answer, TM-15). The audit record hashes it instead of the arguments, so the evidence names the
+	// bytes that were refused.
+	refusedPayload jsontext.Value
+	out            Responder    // where request-scoped notifications go
+	notify         *notifyState // upstream-message state of this call (TM-10, TM-29)
 }
 
 // toolsCall runs PROXY D8 stages 4–11 for one tools/call.
@@ -238,6 +242,9 @@ func (g *Gateway) finishRefused(ctx context.Context, c *call, out Responder) {
 
 func (g *Gateway) auditTool(c *call) *core.AuditTool {
 	t := &core.AuditTool{Name: c.p.Name, Effect: c.facts.Effect, Class: c.facts.Class, ArgsSHA256: sha(c.p.Arguments), ArgsShape: argsShape(c.p.Arguments)}
+	if c.refusedPayload != nil {
+		t.ArgsSHA256, t.ArgsShape = sha(c.refusedPayload), argsShape(c.refusedPayload)
+	}
 	if g.d.IncludeRedactedArgs {
 		redact := func(string, string) string { return "" }
 		if g.d.Detect != nil {

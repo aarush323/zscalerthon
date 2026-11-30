@@ -133,8 +133,9 @@ func TestMRTRInputResponsesScanned(t *testing.T) {
 	f.up.mu.Lock()
 	f.up.sent = nil
 	f.up.mu.Unlock()
-	out := f.request("tok", sid, "tools/call", `{"name":"ledger_query","arguments":{"query":"Globex","range_days":30},`+
-		`"inputResponses":{"approval":{"action":"accept","content":{"token":"`+secret+`"}}}}`)
+	params := `{"name":"ledger_query","arguments":{"query":"Globex","range_days":30},` +
+		`"inputResponses":{"approval":{"action":"accept","content":{"token":"` + secret + `"}}}}`
+	out := f.request("tok", sid, "tools/call", params)
 	if out.replyError() != 0 {
 		t.Fatalf("a tools/call refusal is a result, not a protocol error: %d", out.replyError())
 	}
@@ -150,6 +151,10 @@ func TestMRTRInputResponsesScanned(t *testing.T) {
 	}
 	if !hasSignal(refusals[0].Signals, "exfil.secret") {
 		t.Fatalf("refusal signals %v, want exfil.secret", signalIDs(refusals[0].Signals))
+	}
+	// The record names the refused bytes (the inputResponses answer), not the clean tool arguments.
+	if want := sha(inputResponses(marshalJSONRaw(params))); refusals[0].Tool == nil || refusals[0].Tool.ArgsSHA256 != want {
+		t.Fatalf("refusal record does not hash the refused inputResponses payload")
 	}
 }
 
