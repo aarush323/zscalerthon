@@ -94,6 +94,12 @@ type Deps struct {
 	// TM-33, PROXY D15); 0 means 1024, 16 and 30 minutes.
 	MaxSessions, MaxSessionsPerPrincipal int
 	SessionIdleTTL                       time.Duration
+	// UpstreamLabel is the broker's name for the tool server, used as the `server` of a signed `pins:` entry and in
+	// the audit records (THREAT_MODEL TM-25 cross-server pins). Default "upstream".
+	UpstreamLabel string
+	// Era returns the protocol era the broker uses for its own upstream lifecycle calls (the startup pin fetch);
+	// nil means the newest stateful version.
+	Era func() core.Era
 }
 
 // Gateway runs the pipeline. Safe for concurrent use.
@@ -132,14 +138,25 @@ func New(d Deps) *Gateway {
 	if d.Metrics == nil {
 		d.Metrics = nopObserver{}
 	}
-	return &Gateway{d: d, pins: newPinSet(), schemas: newSchemaCache(), limits: newLimiter(d.MaxInflight, d.MaxInflightPerAgent),
+	if d.UpstreamLabel == "" {
+		d.UpstreamLabel = "upstream"
+	}
+	return &Gateway{d: d, pins: newPinSet(d.UpstreamLabel), schemas: newSchemaCache(), limits: newLimiter(d.MaxInflight, d.MaxInflightPerAgent),
 		sessions: newSessionTable(d.Now, d.MaxSessions, d.MaxSessionsPerPrincipal, d.SessionIdleTTL), notifyRate: newNotifyBudget(d.Now),
 		tracing: d.Tracer != nil}
 }
 
-// Ready reports whether the gateway can serve (PROXY D17); the admin server calls it.
+// Ready reports whether the gateway can serve (PROXY D17): the signed policy is loaded, the audit writer is healthy
+// and the initial pin fetch has succeeded, so no agent is served a definition that was never scanned (TM-08).
 func (g *Gateway) Ready() bool {
-	return g.d.Policy.Current() != nil && (g.d.Audit == nil || g.d.Audit.Healthy())
+	return g.d.Policy.Current() != nil && (g.d.Audit == nil || g.d.Audit.Healthy()) && (!g.requirePins() || !g.pins.Empty())
+}
+
+// requirePins reports whether the signed bundle binds definitions to approved hashes: `require_signed_pins` or any
+// `pins:` entry. In that mode the broker does not turn ready until the definitions are pinned (PROXY D10, D17).
+func (g *Gateway) requirePins() bool {
+	snap := g.d.Policy.Current()
+	return snap != nil && (snap.Global.RequireSignedPins || len(snap.Pins.Tools) > 0 || snap.Pins.Instructions != "")
 }
 
 // nextID returns a broker-unique upstream request ID (PROXY D6).

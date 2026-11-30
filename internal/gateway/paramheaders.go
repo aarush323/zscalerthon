@@ -53,7 +53,7 @@ func (g *Gateway) checkParamHeaders(rc *reqCtx) error {
 		return fmt.Errorf("%w: malformed params", errParamHeaderMismatch)
 	}
 	pin, ok := g.pins.Tool(p.Name)
-	if !ok || !pin.Usable() {
+	if !ok || !pin.Usable(rc.snap) {
 		// No pinned annotation set: a client cannot know which headers are legal, so any header is refused.
 		return fmt.Errorf("%w: no pinned definition for %q", errParamHeaderMismatch, p.Name)
 	}

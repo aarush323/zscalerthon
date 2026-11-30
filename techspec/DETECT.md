@@ -216,6 +216,9 @@ Per-detector caps (enforced through the context, PROXY D12): T0 detectors 20 ms 
 | `abuse.rate`, `abuse.loop` | abuse | no | "{agent} made {n} {kind} calls in {window} (limit {limit})." |
 | `escalation.self_grant`, `escalation.cross_agent` | escalation | yes (claiming another agent's identity in arguments is impersonation; no tool in the catalogue takes an actor argument) | "{agent} is trying to change its own permissions / act as {other agent}." |
 | `integrity.tool_changed`, `integrity.tool_poisoned` | integrity | yes | "Tool {tool} changed or its description contains instructions." |
+| `integrity.pin_missing`, `integrity.pin_mismatch`, `integrity.pin_ambiguous` | integrity | yes | "Tool {tool} is not covered by a signed pin, or the signed pin names another definition." |
+| `integrity.icons_invalid` | integrity | yes | "An icon of tool {tool} is not an https: URL or a base64 non-SVG data: image." |
+| `integrity.instructions_changed` | integrity | yes | "The server instructions changed after they were pinned." |
 | `availability.detector_timeout`, `scan_truncated` | availability | no | "Security check {detector} could not finish; handled as {fail mode}." |
 
 ### Abuse and escalation detectors (T0, request side)

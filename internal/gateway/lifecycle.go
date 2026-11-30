@@ -48,10 +48,31 @@ func (g *Gateway) lifecycle(ctx context.Context, rc *reqCtx, out Responder) {
 		var instr string
 		if unmarshal(raw, &instr) == nil && instr != "" {
 			dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: g.pins.Names(), Now: g.d.Now()}
-			if v := g.d.Detect.ToolDefinition(ctx, []string{instr}, "", dc); v.Poisoned {
+			v := g.d.Detect.ToolDefinition(ctx, []string{instr}, "", dc)
+			withhold := v.Poisoned
+			if v.Poisoned {
 				g.flagged.add(v.Dests)
-				res["instructions"] = jsontext.Value(`""`)
 				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "instructions_withheld"})
+			}
+			// The text is pinned on first sight; a later change is drift, not a silent rescan, unless a signed
+			// `pins.instructions` names the new text (PROXY D10, THREAT_MODEL TM-09). Drift withholds the changed
+			// text too: it is text the operator never approved, even when it scans clean.
+			switch g.pins.PinInstructions(instr, rc.snap) {
+			case instrPinned:
+				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "instructions_pinned",
+					Signals: []core.Signal{{ID: "integrity.instructions_pinned", Family: core.FamilyIntegrity, Score: 0, PValue: 1,
+						Rule: "pins/instructions", Note: "instructions hash " + g.pins.InstructionsHash()}}})
+			case instrDrifted:
+				withhold = true
+				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "instructions_changed",
+					Signals: []core.Signal{{ID: "integrity.instructions_changed", Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true,
+						Rule: "pins/instructions", Note: "server instructions changed after they were pinned",
+						Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI04"}}}})
+			case instrRepinned:
+				_ = g.audit(context.WithoutCancel(ctx), rc, core.AuditInput{Kind: core.KindMCPEvent, EventType: "instructions_repinned"})
+			}
+			if withhold {
+				res["instructions"] = jsontext.Value(`""`)
 			}
 		}
 	}

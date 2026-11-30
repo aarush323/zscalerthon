@@ -62,6 +62,7 @@ type Policy struct {
 	PubkeyPath    string
 	PollInterval  time.Duration
 	AllowUnsigned bool
+	UpstreamLabel string // the `server` a signed pins: entry names (PROXY D10, THREAT_MODEL TM-25)
 }
 
 // Audit holds AUDIT D10 settings.
@@ -173,6 +174,7 @@ func Load(get Lookup) (*Config, error) {
 	pol.PubkeyPath = r.str("ZT_POLICY_PUBKEY_PATH", "")
 	pol.PollInterval = r.dur("ZT_POLICY_POLL_INTERVAL", time.Second)
 	pol.AllowUnsigned = r.boolean("ZT_POLICY_ALLOW_UNSIGNED", false)
+	pol.UpstreamLabel = r.str("ZT_UPSTREAM_LABEL", "upstream")
 
 	a := &c.Audit
 	a.Path = r.required("ZT_AUDIT_PATH")

@@ -32,7 +32,7 @@ func promptFixture(t *testing.T) *fixture {
 		t.Fatal("finance agent missing from the test policy")
 	}
 	ag.AllowPrompts = []string{"ledger_summary"}
-	f.gw.d.Policy = testPolicyStore{snap: snap}
+	f.gw.d.Policy = &testPolicyStore{snap: snap}
 	return f
 }
 
@@ -107,7 +107,7 @@ func TestCompletionValuesScanned(t *testing.T) {
 		t.Fatal("finance agent missing from the test policy")
 	}
 	ag.AllowCompletion = true
-	f.gw.d.Policy = testPolicyStore{snap: snap}
+	f.gw.d.Policy = &testPolicyStore{snap: snap}
 	sid := f.handshake(t, "tok", "client-1")
 	secret := "ghp_" + strings.Repeat("a1B2c3D4e5", 3) + "f6G7h8"
 	f.up.mu.Lock()

@@ -33,6 +33,7 @@ type callParams struct {
 type call struct {
 	rc      *reqCtx
 	p       callParams
+	pin     *PinnedTool // the pinned definition the call is checked against (nil when the name is not pinned)
 	tool    *policy.ToolSpec
 	allow   *policy.CompiledAllowTool
 	facts   core.ToolFacts
@@ -74,10 +75,14 @@ func (g *Gateway) toolsCall(ctx context.Context, rc *reqCtx, out Responder) {
 		return
 	}
 	defer release()
-	if g.pins.Empty() {
+	// A signed policy that binds definitions to approved hashes is reloaded without a restart: re-check the pins
+	// on every call, and pin the whole list before the first call when the registry is still empty (PROXY D10).
+	g.reapprove(ctx, rc)
+	if g.pins.Empty() && !g.requirePins() {
 		g.fetchPins(ctx, rc)
 	}
 	sv := g.sessionView(rc.principal.Scope)
+	c.pin, _ = g.pins.Tool(c.p.Name)
 	c.tool, _ = rc.snap.Tool(c.p.Name)
 	rc.toolLabel = unknownLabel
 	if c.tool != nil { // only catalogued names reach metrics and traces: the requested name is caller-controlled
@@ -120,14 +125,17 @@ func (g *Gateway) rewriteProgressTokens(rc *reqCtx, m *jsonrpc.Message) *jsonrpc
 // decideRequest runs integrity, detectors, policy and the decision engine; false means the call is refused.
 func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionView) bool {
 	rc := c.rc
-	if pin, ok := g.pins.Tool(c.p.Name); ok && !pin.Usable() {
-		id := core.SignalID("integrity.tool_changed")
-		if pin.Poisoned {
-			id = "integrity.tool_poisoned"
+	// Stage 4: the tool must be pinned, and the pinned definition must be one the policy approves. The decision is
+	// taken against the captured snapshot, so a signed bundle that names the new hash clears the block without a
+	// restart (PROXY D10, THREAT_MODEL TM-08, TM-09, TM-25).
+	if id, why := c.pin.signal(rc.snap); id != "" {
+		rule := "pins"
+		if c.pin != nil && c.pin.Hash != "" {
+			rule = "pins/" + c.pin.Hash[:min(12, len(c.pin.Hash))]
 		}
-		c.signals = append(c.signals, core.Signal{ID: id, Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true, Rule: "pins/" + pin.Hash[:12]})
-	}
-	if s := g.argsSignal(c.p.Name, c.p.Arguments); s != nil { // arguments must match the pinned inputSchema
+		c.signals = append(c.signals, core.Signal{ID: id, Family: core.FamilyIntegrity, Score: 1, PValue: 1, Hard: true,
+			Rule: rule, Note: why})
+	} else if s := g.argsSignal(c.pin, c.p.Arguments); s != nil { // arguments must match the pinned inputSchema
 		c.signals = append(c.signals, *s)
 	}
 	t0 := g.d.Now()
@@ -252,10 +260,24 @@ func (g *Gateway) auditTool(c *call) *core.AuditTool {
 		}
 		t.ArgsRedacted = argsPreview(c.p.Arguments, redact)
 	}
-	if pin, ok := g.pins.Tool(c.p.Name); ok {
+	if pin := c.pin; pin != nil {
 		t.DefHash = pin.Hash
 	}
 	return t
+}
+
+// upstreamParams rewrites a call to its upstream name when a per-server pin exposes the tool under a broker alias
+// (THREAT_MODEL TM-25). Agents only ever see and call the alias.
+func (c *call) upstreamParams() jsontext.Value {
+	if c.pin == nil || c.pin.Alias == "" || c.pin.Alias == c.pin.Name || c.pin.Name == c.p.Name {
+		return c.rc.msg.Params
+	}
+	var p map[string]jsontext.Value
+	if unmarshal(c.rc.msg.Params, &p) != nil {
+		return c.rc.msg.Params
+	}
+	p["name"] = marshal(c.pin.Name)
+	return marshal(p)
 }
 
 // forwardCall runs stages 9–11 for an allowed call.
@@ -270,7 +292,11 @@ func (g *Gateway) forwardCall(ctx context.Context, c *call, out Responder, sv co
 			return
 		}
 	}
-	fwd := g.rewriteProgressTokens(rc, rc.msg)
+	fwd := rc.msg
+	if c.pin != nil && c.pin.Alias != "" && c.pin.Alias == c.p.Name && c.pin.Name != c.p.Name {
+		fwd = withParams(rc.msg, c.upstreamParams()) // a per-server alias: forward the upstream name (TM-25)
+	}
+	fwd = g.rewriteProgressTokens(rc, fwd) // after the alias rewrite, which replaces params
 	if rc.era.Stateless {
 		fwd = withParams(fwd, stripClientCaps(fwd.Params))
 	}
@@ -334,7 +360,7 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	// A classifier failure or timeout degrades to the deterministic verdict with the scope marked untrusted and a
 	// MONITOR floor (below): the classifier is evidence, not the prevention layer, so its absence must not turn
 	// into a false block, and forcing it to time out removes only that layer (PROXY D14).
-	if s := g.outputSignal(c.p.Name, clean); s != nil { // structuredContent must match the pinned outputSchema
+	if s := g.outputSignal(c.pin, clean); s != nil { // structuredContent must match the pinned outputSchema
 		rres.Signals = append(rres.Signals, *s)
 	}
 	revealSecrets := c.allow != nil && c.allow.RevealSecrets

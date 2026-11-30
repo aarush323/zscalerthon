@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -409,7 +410,75 @@ func Lint(b *Bundle) []LintFinding {
 	// L10 compliance guard: zero public sandbox attack strings or banned IDs in policy text.
 	checkComplianceStrings(b, add)
 
+	// Pins (PROXY D10, TM-09, TM-25): every approved hash is a lowercase 64-hex digest, every alias is unique and
+	// is not a name another pin already claims, and exactly one of tool-only or tool+server is approved per pair.
+	checkPins(b, add)
+
 	return findings
+}
+
+// pinServerPattern bounds an upstream server label in `pins.tools[].server`.
+var pinServerPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// checkPins lints the `pins:` block.
+func checkPins(b *Bundle, add func(rule, path, format string, args ...any)) {
+	p := b.Pins
+	if p.Instructions != "" {
+		if len(strings.TrimSpace(p.Instructions)) == 0 {
+			add("L02", "pins.instructions", "must not be whitespace only")
+		}
+	}
+	type key struct{ tool, server string }
+	seen := make(map[key]int, len(p.Tools))
+	aliases := make(map[string]int, len(p.Tools))
+	// A tool-only pin approves that name from every server, so a per-server pin for the same tool is a conflict:
+	// two claims on one hash decision make the approval ambiguous (TM-25 cross-server collision).
+	for i, t := range p.Tools {
+		path := fmt.Sprintf("pins.tools[%d]", i)
+		if strings.TrimSpace(t.Tool) == "" {
+			add("L02", path+".tool", "must not be empty")
+		}
+		if t.Server != "" && !pinServerPattern.MatchString(t.Server) {
+			add("L02", path+".server", "must be a short [A-Za-z0-9._-] label, got %q", t.Server)
+		}
+		if !hex64Pattern.MatchString(t.SHA256) {
+			add("L02", path+".sha256", "must be a 64-char hex SHA-256 of the canonical tool definition")
+		} else if t.SHA256 != strings.ToLower(t.SHA256) {
+			add("L02", path+".sha256", "must be lowercase hex")
+		}
+		if t.Alias != "" {
+			if !pinServerPattern.MatchString(t.Alias) {
+				add("L02", path+".alias", "must be a short [A-Za-z0-9._-] label, got %q", t.Alias)
+			}
+			if prev, dup := aliases[t.Alias]; dup {
+				add("L02", path+".alias", "duplicate alias %q (also pins.tools[%d])", t.Alias, prev)
+			} else {
+				aliases[t.Alias] = i
+			}
+		}
+		if t.Server != "" && t.Alias == "" {
+			add("L02", path+".alias", "a per-server pin names the broker alias the tool is exposed under")
+		}
+		// A tool-only approval and a per-server approval for the same tool give two claims for one name, so the
+		// gateway could not say which hash is approved (TM-25). Either is fine alone; both are refused here.
+		for j := 0; j < i; j++ {
+			if p.Tools[j].Tool == t.Tool && (p.Tools[j].Server == "") != (t.Server == "") {
+				add("L02", path+".tool", "tool %q is approved both tool-wide (pins.tools[%d]) and per server; keep one", t.Tool, j)
+			}
+		}
+		k := key{t.Tool, t.Server}
+		if prev, dup := seen[k]; dup {
+			add("L02", path, "duplicate pin for %q/%q (also pins.tools[%d])", t.Tool, t.Server, prev)
+		}
+		seen[k] = i
+	}
+	// A per-server alias must not collide with a different catalogue name, or the broker could not tell them apart.
+	// An alias equal to the tool's own name is the ordinary "pin this server's copy" case.
+	for alias, i := range aliases {
+		if _, ok := b.Tools[alias]; ok && p.Tools[i].Tool != alias {
+			add("L02", fmt.Sprintf("pins.tools[%d].alias", i), "alias %q is also a different catalogue tool name", alias)
+		}
+	}
 }
 
 func checkComplianceStrings(b *Bundle, add func(rule, path, format string, args ...any)) {
@@ -510,6 +579,7 @@ func Compile(b *Bundle, digest, signerKeyID string, loadedAt time.Time) (*Snapsh
 			Canaries:        make([]CanarySpec, len(b.Org.Canaries)),
 		},
 		Passthrough: make(map[string]PassthroughRule, len(b.PassthroughMethods)),
+		Pins:        compilePins(b.Pins),
 		Resources:   make([]CompiledResource, len(b.Resources)),
 		Tools:       make(map[string]*ToolSpec, len(b.Tools)),
 		Agents:      make(map[string]*AgentSpec, len(b.Agents)),
@@ -868,6 +938,27 @@ func Compile(b *Bundle, digest, signerKeyID string, loadedAt time.Time) (*Snapsh
 	return snap, nil
 }
 
+// compilePins turns the `pins:` block into the immutable claim list the gateway enforces (PROXY D10, TM-25).
+func compilePins(p PinsYAML) PinSet {
+	out := PinSet{Instructions: p.Instructions, Tools: make([]PinClaim, 0, len(p.Tools))}
+	seen := make(map[[2]string]bool, len(p.Tools))
+	for _, t := range p.Tools {
+		k := [2]string{t.Tool, t.Server}
+		if seen[k] {
+			continue // the linter reports it; a duplicate never widens the set
+		}
+		seen[k] = true
+		out.Tools = append(out.Tools, PinClaim{Tool: t.Tool, Server: t.Server, Alias: t.Alias, SHA256: strings.ToLower(t.SHA256)})
+	}
+	sort.Slice(out.Tools, func(i, j int) bool {
+		if out.Tools[i].Tool != out.Tools[j].Tool {
+			return out.Tools[i].Tool < out.Tools[j].Tool
+		}
+		return out.Tools[i].Server < out.Tools[j].Server
+	})
+	return out
+}
+
 // DiffPrivilege deterministically compares old and next snapshots and returns:
 //   - change: PrivilegeExpanded, PrivilegeNarrowed, or PrivilegeUnchanged
 //   - expanded: sorted list of human-readable privilege expansion items (empty unless expanded).
@@ -885,6 +976,16 @@ func DiffPrivilege(old, next *Snapshot) (string, []string) {
 		expanded = append(expanded, "global.require_signed_pins disabled")
 	} else if !old.Global.RequireSignedPins && next.Global.RequireSignedPins {
 		narrowed = true
+	}
+
+	// Pins: removing an approval is an expansion (the tool falls back to trust-on-first-use, TM-25).
+	if old.Pins.Instructions != "" && next.Pins.Instructions != old.Pins.Instructions {
+		expanded = append(expanded, "pins.instructions removed or changed")
+	}
+	for _, cp := range old.Pins.Tools {
+		if !slices.ContainsFunc(next.Pins.Tools, func(n PinClaim) bool { return n == cp }) {
+			expanded = append(expanded, fmt.Sprintf("pins.tools entry removed or changed: %s/%s", cp.Tool, cp.Server))
+		}
 	}
 
 	// Passthrough methods.
