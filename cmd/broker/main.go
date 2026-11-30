@@ -204,7 +204,7 @@ func warmUp(ctx context.Context, stack *analysis.Stack, log *slog.Logger) error 
 	defer cancel()
 	start := time.Now()
 	err := stack.Detect.Warm(ctx)
-	took := time.Since(start).Round(time.Millisecond)
+	took := time.Since(start).Round(time.Millisecond).String()
 	switch {
 	case err != nil:
 		log.Error("detector warm-up failed; the broker will not report ready", "warmup", took, "err", err.Error())
