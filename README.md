@@ -26,6 +26,7 @@ Prerequisites: Docker with Compose v2, `curl`, and free loopback ports 8080, 809
 sh scripts/demo.sh          # build, start, run the demo calls, verify the audit log; leaves the stack up
 sh scripts/demo.sh --down   # same, then stops the stack and deletes its volumes
 sh scripts/demo-theatre.sh  # four attack scenarios and an audit-tamper demo against the running stack
+sh scripts/demo-pins.sh     # a rug pull blocked, then re-approved by a signed policy bundle, no restart
 ```
 
 The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens with the test issuer, and sends these `tools/call` requests from the host to `http://127.0.0.1:8080/mcp`:
@@ -138,7 +139,7 @@ The public-payload set is the weakest result; the per-channel breakdown is in th
 |---|---|
 | `cmd/broker` | the broker binary (configured entirely by environment variables) |
 | `cmd/zt-verify` | offline audit log verifier and record inspector |
-| `cmd/zt-policy` | policy validate, test, sign, verify and diff tool |
+| `cmd/zt-policy` | policy validate, test, sign, verify, diff, `pin` (print a tool-definition hash) and `approve` (write and sign signed-pin approvals) |
 | `cmd/zt-soc` | read-only SOC dashboard server (UI in `soc/`) |
 | `cmd/zt-witness` | offline witness sidecar with its own key, verifying checkpoint consistency proofs; runs as its own service in the demo stack ([techspec/AUDIT.md](techspec/AUDIT.md)) |
 | `cmd/zt-bench` | evaluation runner: suites, ablations, latency runs |
@@ -163,7 +164,7 @@ The public-payload set is the weakest result; the per-channel breakdown is in th
 | `techspec/` | design specs, one per component |
 | `writeup/` | evaluation report and decision ledger |
 | `research/` | background research notes |
-| `scripts/` | `demo.sh`, `demo-theatre.sh`, `demo-tamper.sh`, `bench-all.sh` |
+| `scripts/` | `demo.sh`, `demo-theatre.sh`, `demo-pins.sh`, `demo-tamper.sh`, `bench-all.sh` |
 
 ## Configuration
 

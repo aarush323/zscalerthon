@@ -78,6 +78,8 @@ Without the last two flags it checks the local chain and checkpoints only, and a
 
 ## Attack theatre
 
+`sh scripts/demo-pins.sh` shows a rug pull end to end: it changes one tool description on the running simulator, shows the tool leave `tools/list` and the call `BLOCK` with an `integrity.*` signal, then approves the new definition hash with a DSSE-signed policy bundle and shows the same call allowed again with no restart (TM-25). The stack loads a real signed bundle from the `zt_policy` volume with a trust anchor; the demo signing key lives in the key volume only because the stack is self-contained.
+
 `sh scripts/demo-theatre.sh` runs four scripted scenarios against the running stack (poisoned email to blocked exfiltration, tainted log to sanitised result, cross-agent impersonation to BLOCK, over-limit refund to a denied step-up) and then edits one line of a copy of the audit log to show `zt-verify` naming it. The four scenarios do not need the ML models; see the script header for the `ZT_DETECTORS` subset that runs them model-free.
 
 ## Stop

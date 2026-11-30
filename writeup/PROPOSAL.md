@@ -31,7 +31,7 @@ exhaustion; audit and policy tampering; and detector evasion, approval abuse and
 
 Each threat is mapped to **OWASP Top 10 for LLM Applications 2025**, the **OWASP Agentic AI threats** (T1–T15,
 ASI01–ASI10) and **MITRE ATLAS**, with its primary and secondary controls, residual risk, and the Go test or benchmark
-suite that proves each control. 133 of the 145 controls are built and tested; the remaining 12 are partial and none is missing. Attackers are modelled as controlling
+suite that proves each control. 129 of the 145 controls are built and tested; the remaining 16 are partial and none is missing. Attackers are modelled as controlling
 any tool output, any document an agent reads, the wording of every request and, for some threats, a compromised MCP
 server; they do not hold the broker's keys or the host.
 
