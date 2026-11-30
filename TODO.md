@@ -53,6 +53,14 @@ filled), TM-34 P1 (witness + anchor in compose), TM-41 P1 (read-only broker root
 - [ ] **TM-06 P1 — per-channel decision thresholds.** `internal/decide/tables.go` uses fixed 0.50/0.80; per-channel
       conformal p-values are already recorded. Calibrate thresholds per channel from the benign split and store in
       the decide tables (versioned). This is the cleanest fix for the log-channel false-positive risk.
+      *Measured 2026-11-30 (demo stack, `ZT_DETECTORS=all`, models loaded):* theatre act 2 (`siem_log_search` over the
+      planted `LOG-0005`) now records `BLOCK` / `response_action=withhold`, with `risk_milli=999` and top signals
+      `injection.structural_tripwire` plus two `injection.embedding` leaves at 0.999 (the `content[0].text` mirror and
+      the `structuredContent.events[0].message` copy of the same line). Model-free the same call sanitises one leaf.
+      Withhold is safe and correct under the shipped 50%-of-free-text rule, so `scripts/demo-theatre.sh` accepts both
+      outcomes. The strictness is real, though: the shared log line is counted once per mirror, and the withhold share
+      is measured against a small result. Per-channel response thresholds, or de-duplicating mirrored leaves before
+      the share is computed, are the fixes. Measure on `heldout2` and `benign-real` before changing a threshold.
 
 ### Fail-closed and fairness
 - [ ] **TM-07 P4 / TM-32 P1–P2 — classifier timeout policy and fair queueing.** A classifier timeout currently keeps

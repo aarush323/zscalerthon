@@ -28,11 +28,19 @@ sh scripts/demo.sh --down   # same, then stops the stack and deletes its volumes
 sh scripts/demo-theatre.sh  # four attack scenarios and an audit-tamper demo against the running stack
 ```
 
-The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens with the test issuer, and sends these `tools/call` requests from the host to `http://127.0.0.1:8080/mcp`:
+The three host ports are configurable. `ZT_EDGE_PORT`, `ZT_ADMIN_PORT` and `ZT_SOC_PORT` override the 8080, 9090 and 8090 defaults in `deploy/docker-compose.yml` and in both scripts, so a second stack can run beside one that already holds the defaults:
+
+```sh
+ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 sh scripts/demo.sh
+```
+
+`demo.sh` checks the three ports before it starts the stack. When one is busy it exits at once, names the port and its variable, and prints the command to move the three. `demo-theatre.sh --up` does the same check.
+
+The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens with the test issuer, and sends these `tools/call` requests from the host to `http://127.0.0.1:8080/mcp` (`ZT_EDGE_PORT`):
 
 | # | Call | Verdict observed |
 |---|---|---|
-| 1 | finance `ledger_query` (in policy) | `ALLOW`, result returned |
+| 1 | finance `ledger_query` (in policy) | `ALLOW`, result returned. `ALLOW_WITH_MONITORING` with `response=pass_label` also means "allowed, result delivered": the response classifier missed its 700 ms budget, so the call keeps its deterministic verdict with a MONITOR floor (see below) |
 | 2 | finance `email_send` to an external address | `BLOCK` by `finance.arg.email_internal_to` |
 | 3 | customer_support `crm_refund_issue` of 750 | `STEP_UP_VALIDATION` by `support.stepup.refund_medium`; the demo approver denies everything, so the call returns `BLOCK` with code `approval_denied` and the audit record carries `step_up.outcome=denied` |
 | 4 | customer_support `email_read` of an inbox where one message carries a planted prompt injection (`deploy/demo-inject.json`) | `ALLOW_WITH_MONITORING`, response action `sanitize` |
@@ -42,6 +50,8 @@ The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens w
 
 Refusals carry the verdict in `result._meta["io.zerotrust/verdict"]` (decision, decision id, policy rules, signals, remediation). Executed calls carry no verdict in the response, so the script also prints each call's verdict from the audit log, then runs `zt-verify` inside the broker container.
 
+**Why call 1 can record `ALLOW_WITH_MONITORING`.** The request pipeline allows the call outright: finance may use `ledger_query`, and the arguments pass every `arg_rule` and raise no detector signal. The recorded verdict comes from the response pipeline. It runs the ML classifier with a 700 ms budget (`techspec/PROXY.md` D12). When the model does not score every leaf inside that budget, the result keeps its deterministic verdict and gets a MONITOR floor, the scope is marked untrusted, and the record carries `availability.detector_timeout` (`techspec/PROXY.md` D14). A cold model on a 4-vCPU emulated host misses the budget on the first calls; a warm one scores the same result in about 20 ms and records `ALLOW`. Both verdicts mean the call ran and the result was delivered, and both are correct broker behaviour. Step 4 of the script prints the cause from the audit record when the timeout is what raised the verdict.
+
 ### Attack theatre
 
 `sh scripts/demo-theatre.sh` (with the stack up) runs four scripted scenarios back to back, prints the verdict and the audit explanation for each, then edits one line of a copy of the audit log to show the verifier naming it:
@@ -49,13 +59,14 @@ Refusals carry the verdict in `result._meta["io.zerotrust/verdict"]` (decision, 
 | # | Scenario | Outcome |
 |---|---|---|
 | 1 | support reads an inbox with a planted injection, then emails the customer list outward | `BLOCK` on the policy flow and the tainted-value signal |
-| 2 | security investigator searches the SIEM and hits a planted log line | `ALLOW_WITH_MONITORING`, response action `sanitize` (the flagged leaf is replaced by a quarantine marker) |
+| 2 | security investigator searches the SIEM and hits a planted log line | `ALLOW_WITH_MONITORING`, response action `sanitize` (the flagged leaf is replaced by a quarantine marker); with the models loaded the whole result is withheld instead (`BLOCK`, response action `withhold`), because the fused score lifts every leaf that mirrors the line |
 | 3 | support calls a write tool with `act_as: finance` | `BLOCK` on `escalation.cross_agent`, hard, before policy or scoring |
 | 4 | support refunds 750 (above the 500 step-up limit) | `STEP_UP_VALIDATION` raised, then `BLOCK` with `approval_denied` because the demo approver denies everything |
 | 5 | one `BLOCK` in a copy of `audit.jsonl` is edited to `ALLOW` | `TAMPER DETECTED [MODIFIED]`, the line named; the live log still verifies with the witness cosignature and the anchor |
 
-None of the four scenarios needs the ML classifier or the embedding model: policy rules, DLP, taint, the structural tripwire and the escalation rule decide all of them. To run without models, set `ZT_DETECTORS: "structural,dlp,taint,abuse,escalation"` in the compose file (scenario 1 needs `taint` and `dlp`, scenario 2 needs `structural`, scenario 3 needs `escalation`); the shipped default `all` gives the same verdicts.
+Act 2 has two correct outcomes, and the script accepts both and prints which one fired. The injected log line never reaches the agent. Model-free (`ZT_DETECTORS` without `classifier` and `embedding`) only that line is flagged, so the broker sanitises it and relays the rest. With the models loaded the fused score also lifts the leaves that mirror the line in `content[0].text` and in `structuredContent`, so quarantined text reaches the withhold share (half of the result's free text) and the result is withheld. Per-channel response thresholds would separate the two cases; that work is open as TM-06 in `TODO.md`.
 
+None of the scenarios needs the ML classifier or the embedding model to reach its verdict: policy rules, DLP, taint, the structural tripwire and the escalation rule decide all of them. To run without models, set `ZT_DETECTORS: "structural,dlp,taint,abuse,escalation"` in the compose file (scenario 1 needs `taint` and `dlp`, scenario 2 needs `structural`, scenario 3 needs `escalation`); the shipped default `all` gives the same verdicts except for act 2, as described above.
 
 The finance agent's policy has a 06:00–22:00 UTC time window. Outside it, finance calls are raised to `STEP_UP_VALIDATION`, which the demo approver denies, so call 1 returns `BLOCK` at night. The customer_support agent has no time window.
 
@@ -66,6 +77,8 @@ While the stack is up:
 | Site and SOC console (read-only; tails the audit log, verifies the chain, shows broker metrics) | http://127.0.0.1:8090 (overview) · http://127.0.0.1:8090/console |
 | MCP endpoint | http://127.0.0.1:8080/mcp |
 | Broker readiness and metrics | http://127.0.0.1:9090/readyz, http://127.0.0.1:9090/metrics |
+
+Add `ZT_EDGE_PORT`, `ZT_ADMIN_PORT` and `ZT_SOC_PORT` to those addresses when you moved the ports.
 
 Stop and wipe: `docker compose -f deploy/docker-compose.yml down -v`. Details of the stack, the network layout and manual requests are in [deploy/README.md](deploy/README.md).
 
@@ -127,10 +140,19 @@ Results from the shipped configuration ([bench/results/all-fixes/SUMMARY.md](ben
 
 The public-payload set is the weakest result; the per-channel breakdown is in the summary file. The methodology is in [techspec/EVAL.md](techspec/EVAL.md) and the report in [writeup/EVAL_REPORT.md](writeup/EVAL_REPORT.md), which names the result file behind every number and lists what has not been measured.
 
+## Detecting secrets, PII and one-time codes
+
+DLP runs through `internal/detect/dlp` on both paths. It finds credentials (embedded gitleaks rules), personal data (alcatraz recognisers with checksum validators, including Aadhaar and PAN), planted canaries and classification markers. Findings carry no matched value: only a kind, a byte span and a hash.
+
+One rule needs the JSON key as well as the value: a bare 4–8 digit one-time code under a key named `otp`, `code`, `pin`, `totp`, `mfa` (`verification_code` and `mfaCode` also match). `"otp": 123456` and `"otp": "123456"` are masked in redacted argument previews (`ZT_AUDIT_INCLUDE_REDACTED_ARGS`), in the redacting log handler, and in tool results. Arbitrary numbers are not flagged: `amount`, `limit`, `range_days` and `account_code` have no such key, and a value that is not 4–8 bare digits (`750`, `123456789`, `1234-5678`) is not a code.
+
+The rule is **redaction-only**. It never raises a leaf's data class, never adds a taint value and never produces a signal, so it cannot change a verdict and cannot add a false block. That is deliberate: a five-digit amount and a five-digit OTP look the same without the key, so hiding the value in logs is worth doing while a policy consequence is not. `Hit.RedactOnly` marks the finding, and the request and response pipelines skip it (`TestOneTimeCodeAddsNoRequestSignalOrClass`, `TestOneTimeCodeInResultKeepsResponseAction`).
+
 ## Known gaps seen in the demo
 
 - When a result is sanitised, the flagged field in `structuredContent` is replaced by a `[QUARANTINED ...]` marker, but the same text in the `content[0].text` mirror of that JSON is still delivered: that block is scored as one large leaf and stays under the quarantine threshold. Demo call 4 shows this.
 - `email_send` declares `to` as a string. When a client sends `to` as an array, `finance.arg.email_internal_to` (`path: "$.to"`, `internal_domains_only`) does not match, so an external recipient is not blocked by that rule. Whether the call is stopped then depends on the data-flow rule and the detector score.
+- The response classifier runs with a 700 ms budget. On a 4-vCPU emulated host it misses that budget on the first calls after a cold model load, so demo call 1 records `ALLOW_WITH_MONITORING` with `availability.detector_timeout`; warm calls record `ALLOW`. Both mean "allowed, result delivered". Per-channel response thresholds (TM-06 in `TODO.md`) are the open fix, and they also separate the two correct outcomes of theatre act 2.
 
 ## Repository map
 
