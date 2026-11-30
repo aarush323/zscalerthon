@@ -169,27 +169,35 @@ P0/P1 non-ML gaps, and keep the one-change-one-measure discipline.
 
 ## Architecture diagram — “bettering arch diagram”
 
-Current: `writeup/diagram/arch.py` generates `arcus-architecture.drawio`; export commands are in the script
-docstring:
+Done: `writeup/diagram/arch.py` generates one `.drawio` with three pages (1 data path, 2 trust boundaries, 3 slide
+16:9); the export commands are in its docstring:
 
 ```sh
 python3 writeup/diagram/arch.py
-drawio -x -f png -s 2 -b 24 -o writeup/architecture.png writeup/diagram/arcus-architecture.drawio
-drawio -x -f svg -o writeup/architecture.svg writeup/diagram/arcus-architecture.drawio
+drawio -x -f png -s 2 -b 24 -p 1 -o writeup/architecture.png writeup/diagram/arcus-architecture.drawio
+drawio -x -f svg -p 1 -o writeup/architecture.svg writeup/diagram/arcus-architecture.drawio
+drawio -x -f png -s 2 -b 24 -p 2 -o writeup/architecture-trust-boundaries.png writeup/diagram/arcus-architecture.drawio
+drawio -x -f svg -p 2 -o writeup/architecture-trust-boundaries.svg writeup/diagram/arcus-architecture.drawio
+drawio -x -f png -s 2 -p 3 -o writeup/architecture-slides-16x9.png writeup/diagram/arcus-architecture.drawio
+drawio -x -f pdf --crop -p 1 -o writeup/architecture.pdf writeup/diagram/arcus-architecture.drawio
 ```
 
-- [ ] **Add a second view: trust boundaries + control plane.** The current diagram is the data path. Add a companion
-      panel/page showing: agent → broker boundary (JWT), broker → upstream boundary (per-agent isolation), evidence
-      boundary (witness/anchor), policy boundary (DSSE-signed bundle, hot reload), and operator boundary
-      (loopback admin/metrics). This is what judges look for in “zero trust”.
-- [ ] **Overlay the new controls** explicitly: pinned inputSchema + bounded schemas, 256/32 admission, blob
-      decode, DLP-redacted logs/audit previews, cross-agent Hard block. Keep labels short enough to read at
-      1200 px wide.
-- [ ] **Add a “decision outcomes” strip** with the four outcomes and the exact conditions (already in the legend;
-      make it a flow with the four exits).
-- [ ] **Update the console Architecture tab** to match the same source of truth (the console has a live version).
-- [ ] **Export a one-page PDF** for the proposal and a 16:9 PNG for slides; check text legibility at 50% zoom.
-- [ ] Optional: keep the drawio editable and commit both `.drawio` and generated `.png`/`.svg` every time.
+- [x] **Second view: trust boundaries + control plane.** `writeup/architecture-trust-boundaries.png` / `.svg` (page 2):
+      B1 agent → broker (JWT), B2 broker → upstream (per-agent isolation, with the shared demo client named as a gap),
+      B3 broker → evidence (zt-witness plus anchor dir), B4 operator → policy (DSSE bundle, hot reload, signed pins),
+      B5 operator → broker (loopback read-only admin and metrics, key-mode check). Five cards state what each
+      boundary enforces and cite the file.
+- [x] **Controls overlaid on the data path** with short labels and the enforcing file: pinned `inputSchema` + 64 KiB /
+      depth 32 bounds, 256/32 admission limiter, 1,024/16 session cap, blob decode, DLP-redacted logs and audit
+      arg previews, cross-agent Hard block, read-only broker root, key-file mode check. Readable at 1,200 px wide.
+- [x] **Decision-outcomes strip** with the four exits and their conditions from `internal/decide/tables.go` and
+      `decide.go`, including the calibrated thresholds (0.20 / 0.55 / 0.85) and trust bands.
+- [x] **Console Architecture tab** rebuilt against the same labels: request path, controls strip, four exits, five
+      trust boundaries, and the component table. The SVG is drawn in the page from arrays that mirror `arch.py`
+      (no extra asset route, no second binary).
+- [x] **One-page PDF** (`writeup/architecture.pdf`) and a 16:9 PNG for slides
+      (`writeup/architecture-slides-16x9.png`); text was checked at 1,200 px width.
+- [x] Optional: `.drawio` stays editable and every generated format is committed next to it.
 
 ## ★ “Goated” / high-demo-value ideas
 

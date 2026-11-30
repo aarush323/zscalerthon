@@ -56,11 +56,13 @@ narrows each agent's privilege, and every reload is written to the audit log wit
 
 ## 4. Broker architecture
 
-![Architecture](architecture.png)
+![Architecture: data path, controls and the four decision exits](architecture.png)
 
 Arcus is a single Go binary in a distroless container (4 vCPU, 8 GB, no internet). It speaks MCP to agents and
 forwards allowed calls to the tool server; it makes no other outbound connection except the step-up approver and an
 optional OpenTelemetry collector.
+
+![Trust boundaries and the control plane](architecture-trust-boundaries.png)
 
 | Stage | What it does |
 |---|---|
