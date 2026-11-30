@@ -183,7 +183,11 @@ func run() error {
 
 func newUpstream(cfg *config.Config, log *slog.Logger) (gateway.Upstream, func(), error) {
 	if cfg.Proxy.UpstreamURL != "" {
-		c, err := upstream.NewHTTPClient(upstream.HTTPConfig{URL: cfg.Proxy.UpstreamURL, TokenPath: cfg.Proxy.UpstreamTokenPath})
+		// Per-agent HTTP upstream isolation (TM-21 S2, TM-24 P1): one client, connection pool, breaker and
+		// credential per principal. With no ZT_UPSTREAM_TOKEN_DIR the shared credential applies to every agent,
+		// exactly the previous behaviour; the remaining shared-credential risk is documented in THREAT_MODEL.md.
+		c, err := upstream.NewMultiClient(upstream.MultiConfig{URL: cfg.Proxy.UpstreamURL,
+			SharedTokenPath: cfg.Proxy.UpstreamTokenPath, TokenDir: cfg.Proxy.UpstreamTokenDir, Log: log})
 		if err != nil {
 			return nil, nil, err
 		}

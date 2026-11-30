@@ -34,11 +34,14 @@ const (
 
 // HTTPConfig configures the Streamable HTTP upstream client (PROXY D3, D12, D15).
 type HTTPConfig struct {
-	URL              string
-	TokenPath        string // optional path to broker's own upstream bearer credential
-	MaxResponseBytes int    // default 8 MiB
-	MaxDepth         int    // default 64
-	BreakerTimeout   time.Duration
+	URL       string
+	TokenPath string // optional path to broker's own upstream bearer credential
+	// SharedToken is an already-loaded credential (per-agent isolation, TM-21 S2). When set it is used directly
+	// and TokenPath is ignored; exactly one of the two should be set.
+	SharedToken      string
+	MaxResponseBytes int             // default 8 MiB
+	MaxDepth         int             // default 64
+	BreakerTimeout   time.Duration   //
 	Transport        *http.Transport // optional; defaults to shared transport with MaxIdleConnsPerHost=64
 }
 
@@ -61,7 +64,10 @@ func NewHTTPClient(cfg HTTPConfig) (*HTTPClient, error) {
 		return nil, fmt.Errorf("upstream URL must be a valid http or https URL, got %q", cfg.URL)
 	}
 	var token string
-	if cfg.TokenPath != "" {
+	switch {
+	case cfg.SharedToken != "":
+		token = cfg.SharedToken
+	case cfg.TokenPath != "":
 		raw, err := os.ReadFile(cfg.TokenPath)
 		if err != nil {
 			return nil, fmt.Errorf("read upstream token %q: %w", cfg.TokenPath, err)
