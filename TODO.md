@@ -23,16 +23,18 @@ work, **★** = “goated” / high-demo-value but optional.
 - [ ] **Regenerate `writeup/EVAL_REPORT.md`** from the current `bench/results/` (it still has Prompt Guard 2 numbers
       and TBD cells, no `public` suite, no container latency). Use `bench/results/all-*` + `make bench-perf` at
       `--cpus 4 --memory 8g`. Cite suite sizes, intervals, and the exact model/table digests.
-- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 120/145 controls).
+- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 123/145 controls).
 - [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
       SOC console. Script it so it is repeatable (see ★ Demo theatre below).
 - [ ] **README pinned SHA + quickstart**: verify `README.md` has the quickstart, one-command demo, verify command,
       and the exact commit the artefacts were built from. Update the SHA at the end of the pass.
 
-## P1 — close the 25 partial controls
+## P1 — close the 22 partial controls
 
-All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by code area:
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (22)”. Grouped by code area. Three were closed on
+2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
+filled).
 
 ### Detection quality on the request path
 - [ ] **TM-01 P1 — score arguments with ML, not only the structural scorer.** `internal/detect/request.go` sends
@@ -53,8 +55,9 @@ All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by 
       the deterministic verdict + MONITOR + untrusted scope instead of withholding an untrusted result. Decide the
       policy per tool (`PROXY D14`), then implement a small per-agent fair queue for the ML stage (max 8 in flight
       per agent) so one agent cannot starve the classifier. Add a starvation test.
-- [ ] **TM-33 P1 — cap and TTL the downstream session map** (`sessions sync.Map` in `internal/gateway/gateway.go`):
-      1,024 total / 16 per principal / 30 min idle, matching `PROXY D15`. Add an `initialize`-spam test.
+- [x] **TM-33 P1 — cap and TTL the downstream session map** (`sessions` in `internal/gateway/gateway.go`):
+      1,024 total / 16 per principal / 30 min idle, matching `PROXY D15`. `internal/gateway/sessions.go`,
+      `TestSessionTableCapsAndTTL`, `TestInitializeSpamCannotGrowSessionMap`.
 
 ### Tool definitions and pins
 - [ ] **TM-08 P1 — scan `inputSchema` property descriptions and `icons`; validate `icons[].src`; pin at startup.**
@@ -76,23 +79,26 @@ All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by 
       shared HTTP upstream/credential for all agents. Either run one upstream client per principal or document and
       bound the shared-credential risk; rewrite progress tokens to broker-unique values.
 - [ ] **TM-27 P1 — validate `Mcp-Param-*` against the body and pinned schema** (currently only de-duplicated).
-- [ ] **TM-28 P1 — reject `params.task`** instead of forwarding it to an upstream told the client has no `tasks`.
+- [x] **TM-28 P1 — reject `params.task`** instead of forwarding it to an upstream told the client has no `tasks`.
+      `hasTaskParam` in `internal/gateway/protocol.go`, `TestTaskParamRejected`.
 
 ### Audit, deployment, supply chain
 - [ ] **TM-34 P1 / TM-41 P1 — demo compose: run `zt-witness`, set `ZT_AUDIT_ANCHOR_DIR`, read-only root FS.**
       Add the witness service to `deploy/docker-compose.yml` and make the broker container read-only with tmpfs.
       Then the demo actually demonstrates split-view rejection.
-- [ ] **TM-36 P1 — fill `quarantine_sha256`** in the audit record when a result is quarantined
-      (`internal/gateway/call.go` + `internal/audit/record.go`). A record must point at its original.
+- [x] **TM-36 P1 — fill `quarantine_sha256`** in the audit record when a result is quarantined
+      (`internal/gateway/call.go` + `internal/audit/record.go`). `TestQuarantineSHA256InAuditRecord`.
 - [ ] **TM-40 P1/S1 — training splits by source family, not text hash; record model/embedder by hash in audit.**
       Only two whole sources are held out today. Add the digests to `internal/gateway.Deps.Artefacts`.
 - [ ] **TM-41 S2 — check key file modes** at startup (audit key, policy pubkey, TLS key): refuse group/world-readable.
 
 ### Tests for controls that are built but untested
-- [ ] Rug-pull detection (TM-25): mid-session definition change hides the tool and blocks calls.
-- [ ] Session-to-principal binding (TM-24): replay a `Mcp-Session-Id` from another agent → 403.
+- [x] Rug-pull detection (TM-25): mid-session definition change hides the tool and blocks calls
+      (`TestRugPullHidesToolAndBlocksCalls`).
+- [x] Session-to-principal binding (TM-24): replay a `Mcp-Session-Id` from another agent → 403
+      (`TestSessionPrincipalMismatch`).
 - [ ] Client-disconnect and disk-full audit paths (TM-35): pre-dispatch ack, `context.WithoutCancel`, `/readyz` 503.
-- [ ] `abuse.rate` (TM-18): per-minute/per-burst limits.
+- [x] `abuse.rate` (TM-18): per-minute/per-burst limits (`TestAbuseRateLimits`).
 - [ ] Notification scanning (TM-10): progress/log/elicitation with injection + DLP.
 
 ### New-code hardening (from this pass)
@@ -102,8 +108,9 @@ All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by 
       a blob inside an array and inside nested JSON.
 - [ ] Redaction previews: ensure no secret/PII survives when `ZT_AUDIT_INCLUDE_REDACTED_ARGS=true`; check the JCS
       record still verifies and OCSF export is unchanged.
-- [ ] Limiter fairness: no slot leak on panic/refusal, per-agent map does not grow without bound for invented agent
-      IDs (bound it), and `-33004` is retryable on the client side.
+- [x] Limiter fairness: no slot leak on panic/refusal, per-agent map bounded for invented agent IDs
+      (`TestLimiterRefusalLeaksNoSlot`, `TestLimiterSlotIsNotLeakedByPanic`, `TestLimiterPerAgentMapIsBounded`).
+- [ ] `-33004` is retryable on the client side (documented in PROXY D15; no client-side test).
 - [ ] Redacting logger: verify `WithGroup`, `LogValuer`, `[]byte`, and a secret split across attributes.
 
 ## P1 — CI and engineering hygiene

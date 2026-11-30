@@ -217,6 +217,7 @@ Any source marked `untrusted` (email, web, tickets, uploads) is in the right-han
 - **Deterministic detectors run inline** on the request goroutine (≈ 1–5 ms, never queued behind ML). **ML pool:** 2 workers ([DETECT §10](DETECT.md)), per-agent fair queueing with at most 8 queued ML jobs per agent and 64 total; a full queue counts as an ML timeout (D14).
 - **Upstream HTTP:** one shared `http.Transport` (`MaxIdleConnsPerHost=64`, `IdleConnTimeout=90s`); the upstream context bounds the whole round trip including streamed bodies. **Circuit breaker** (`sony/gobreaker` v2) counts only transport failures and HTTP 502/503/504 (never 4xx, JSON-RPC errors, `isError` results or client cancellations); opens after 5 consecutive failures, half-open after 10 s.
 - **Limits:** request body 1 MiB; upstream response 8 MiB per event **and 8 MiB cumulative** per regular RPC (over → withhold); stdio line 8 MiB; JSON depth 64.
+- **Session table:** 1,024 entries total, 16 per principal, 30-minute idle TTL; an idle sweep runs before a new entry is refused. A second `initialize` carrying a live `Mcp-Session-Id` is rejected (`-32600`), an over-cap handshake gets `429` with `-33004` and is audited `session_refused`. The admission limiter drops an idle per-agent entry on release, so invented agent IDs cannot grow its map past 4,096 entries.
 - Every request goroutine recovers panics into BLOCK + audit `internal_error`.
 
 ### D16. Configuration (environment variables only)
@@ -236,6 +237,8 @@ Any source marked `untrusted` (email, web, tickets, uploads) is in the right-han
 | `ZT_POLICY_PATH`, `ZT_POLICY_PUBKEY_PATH` | — (required) | signed policy bundle ([POLICY.md](POLICY.md) owns reload settings) |
 | `ZT_APPROVER`, `ZT_APPROVER_URL` | D11 | step-up |
 | `ZT_CALL_TIMEOUT` | `28s` | per-call deadline |
+| `ZT_MAX_INFLIGHT`, `ZT_MAX_INFLIGHT_PER_AGENT` | `256`, `32` | tool calls in flight, global and per agent (D15) |
+| `ZT_MAX_SESSIONS`, `ZT_MAX_SESSIONS_PER_AGENT`, `ZT_SESSION_IDLE_TTL` | `1024`, `16`, `30m` | downstream session table bounds (D15) |
 | `ZT_QUARANTINE_DIR`, `ZT_QUARANTINE_MAX_BYTES` | `/var/lib/zt/quarantine`, `256MiB` | quarantine store |
 | `ZT_SHUTDOWN_GRACE` | `10s` | drain time |
 | `ZT_ADMIN_ADDR` | `127.0.0.1:9090` | `/healthz`, `/readyz`, `/metrics` (read-only; JSON, or Prometheus text by `Accept`, D17) |
