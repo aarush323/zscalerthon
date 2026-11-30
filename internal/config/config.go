@@ -25,6 +25,7 @@ type Proxy struct {
 	UpstreamCmd        []string // JSON argv
 	UpstreamEnvPass    []string
 	UpstreamTokenPath  string
+	UpstreamTokenDir   string // ZT_UPSTREAM_TOKEN_DIR: per-agent upstream credentials <agentID>.token (TM-21 S2)
 	CallTimeout        time.Duration
 	MaxInflight        int           // ZT_MAX_INFLIGHT: tool calls in flight across all agents (THREAT_MODEL TM-31)
 	MaxInflightAgent   int           // ZT_MAX_INFLIGHT_PER_AGENT
@@ -134,6 +135,7 @@ func Load(get Lookup) (*Config, error) {
 	p.UpstreamCmd = r.argv("ZT_UPSTREAM_CMD")
 	p.UpstreamEnvPass = r.list("ZT_UPSTREAM_ENV_PASSTHROUGH")
 	p.UpstreamTokenPath = r.str("ZT_UPSTREAM_TOKEN_PATH", "")
+	p.UpstreamTokenDir = r.str("ZT_UPSTREAM_TOKEN_DIR", "")
 	p.CallTimeout = r.dur("ZT_CALL_TIMEOUT", 28*time.Second)
 	p.MaxInflight = int(r.int64("ZT_MAX_INFLIGHT", 256))
 	p.MaxInflightAgent = int(r.int64("ZT_MAX_INFLIGHT_PER_AGENT", 32))

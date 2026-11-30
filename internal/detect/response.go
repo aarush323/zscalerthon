@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/json/jsontext"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
@@ -18,6 +19,10 @@ import (
 	"github.com/aarush323/zscalerthon/internal/detect/structural"
 	"github.com/aarush323/zscalerthon/internal/detect/taint"
 )
+
+// errMLQueueFull is the MLFailed cause when a call is refused by the per-agent fair queue (TM-32 P1). It is
+// distinct from a budget timeout only for tests; both degrade per the tool's fail mode (PROXY D14).
+var errMLQueueFull = errors.New("classifier fair queue full for this agent")
 
 // ResponseResult is what response-side detection returns to the gateway.
 type ResponseResult struct {
@@ -121,37 +126,52 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 		}
 	}
 	if e.enabled("classifier") && e.classifier != nil && len(mlTexts) > 0 {
-		// most suspicious leaves first, so a budget that runs out leaves only the least suspicious unscored
-		order := make([]int, len(mlTexts))
-		for k := range order {
-			order[k] = k
-		}
-		sort.SliceStable(order, func(x, y int) bool { return comps[mlIdx[order[x]]].Structural > comps[mlIdx[order[y]]].Structural })
-		in := make([]string, len(order))
-		for k, o := range order {
-			in[k] = mlTexts[o]
-		}
-		cctx, cancel := context.WithTimeout(ctx, e.clfBudget)
-		got, err := e.classifier.Score(cctx, in, channel)
-		cancel()
-		probs := make([]float32, len(mlTexts))
-		for k := range probs {
-			probs[k] = -1
-		}
-		for k, o := range order {
-			if k < len(got) {
-				probs[o] = got[k]
+		// Per-agent fair queueing (TM-07 P4, TM-32 P1): one agent may hold at most 8 classifier evaluations at
+		// once, so its flood cannot starve the classifier for the others. The gate never waits: over the cap is
+		// an ML timeout, degraded per the tool's fail mode (PROXY D14), so a flood cannot queue behind the 700 ms
+		// budget either. An empty AgentID (offline tooling) skips the gate.
+		if dc.AgentID != "" {
+			if release, ok := e.mlq.acquire(dc.AgentID); ok {
+				defer release()
+			} else {
+				out.MLFailed = errMLQueueFull
+				out.Signals = append(out.Signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1,
+					Rule: "classifier/fair_queue", Note: "the agent already holds its share of classifier evaluations; deterministic verdict only, scope marked untrusted"})
 			}
 		}
-		for k, p := range probs {
-			if p >= 0 {
-				comps[mlIdx[k]].Classifier = float64(p)
+		if out.MLFailed == nil {
+			// most suspicious leaves first, so a budget that runs out leaves only the least suspicious unscored
+			order := make([]int, len(mlTexts))
+			for k := range order {
+				order[k] = k
 			}
-		}
-		if err != nil {
-			out.MLFailed = err
-			out.Signals = append(out.Signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1,
-				Rule: "classifier/budget", Note: "classifier did not score every leaf; deterministic verdict for the rest, scope marked untrusted"})
+			sort.SliceStable(order, func(x, y int) bool { return comps[mlIdx[order[x]]].Structural > comps[mlIdx[order[y]]].Structural })
+			in := make([]string, len(order))
+			for k, o := range order {
+				in[k] = mlTexts[o]
+			}
+			cctx, cancel := context.WithTimeout(ctx, e.clfBudget)
+			got, err := e.classifier.Score(cctx, in, channel)
+			cancel()
+			probs := make([]float32, len(mlTexts))
+			for k := range probs {
+				probs[k] = -1
+			}
+			for k, o := range order {
+				if k < len(got) {
+					probs[o] = got[k]
+				}
+			}
+			for k, p := range probs {
+				if p >= 0 {
+					comps[mlIdx[k]].Classifier = float64(p)
+				}
+			}
+			if err != nil {
+				out.MLFailed = err
+				out.Signals = append(out.Signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1,
+					Rule: "classifier/budget", Note: "classifier did not score every leaf; deterministic verdict for the rest, scope marked untrusted"})
+			}
 		}
 	}
 	for i, c := range comps {

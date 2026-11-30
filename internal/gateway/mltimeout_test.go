@@ -1,0 +1,166 @@
+package gateway
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/aarush323/zscalerthon/internal/core"
+	"github.com/aarush323/zscalerthon/internal/decide"
+	"github.com/aarush323/zscalerthon/internal/detect"
+)
+
+// failingClassifier always fails: it models a classifier that timed out or errored on every call (PROXY D14).
+type failingClassifier struct{}
+
+func (failingClassifier) Score(context.Context, []string, core.Channel) ([]float32, error) {
+	return nil, errors.New("classifier unavailable")
+}
+
+// longResult is a result long enough to reach the classifier (>= 40 normalised chars).
+func longResult() string {
+	return `{"content":[{"type":"text","text":"` + strings.Repeat("ledger row with a clean narrative sentence. ", 20) + `"}]}`
+}
+
+// mlTimeoutFixture is a fixture whose engine has a classifier that always fails.
+func mlTimeoutFixture(t *testing.T, tokens map[string]string) *fixture {
+	t.Helper()
+	f := newFixture(t, tokens)
+	det, err := detect.New(detect.Options{Classifier: failingClassifier{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.gw.d.Detect = det
+	return f
+}
+
+// TestMLTimeoutWithholdsResultForWriteEffect (TM-07 P4 / TM-32 P2, PROXY D14): a classifier timeout on a result
+// that feeds a write effect withholds the untrusted result instead of only adding MONITOR.
+func TestMLTimeoutWithholdsResultForWriteEffect(t *testing.T) {
+	f := mlTimeoutFixture(t, map[string]string{"tok": "customer_support"})
+	sid := startSession(t, f)
+	// ticket_update is a write tool for customer_support; its result is refused when the ML layer could not score it.
+	f.upstreamAnswers(longResult())
+	out := f.call("tok", sid, "ticket_update", `{"ticket_id":"SUP-1234","body":"status update"}`)
+	if out.replyError() != 0 {
+		t.Fatalf("protocol error: %d", out.replyError())
+	}
+	// Withheld: the reply is a refusal-style result naming the timeout code, not the upstream content.
+	if resultOf(out) == "" || strings.Contains(resultOf(out), "ledger row") {
+		t.Fatalf("untrusted result delivered after an ML timeout: %s", resultOf(out))
+	}
+	if !strings.Contains(resultOf(out), "withheld") && !strings.Contains(resultOf(out), "ml_timeout") {
+		t.Fatalf("withhold not visible to the agent: %s", resultOf(out))
+	}
+	completed := f.audit.kind(core.KindCallCompleted)
+	if len(completed) != 1 {
+		t.Fatalf("got %d completion records, want 1", len(completed))
+	}
+	rec := completed[0]
+	if rec.Verdict == nil || rec.Verdict.Action != core.ActionWithhold || rec.Verdict.Outcome != core.Block {
+		t.Fatalf("verdict = %+v, want BLOCK/withhold", rec.Verdict)
+	}
+	if rec.QuarantineSHA == "" {
+		t.Fatal("withheld result not quarantined")
+	}
+	if !hasSignal(rec.Signals, "availability.detector_timeout") {
+		t.Fatalf("signals %v, want availability.detector_timeout", signalIDs(rec.Signals))
+	}
+}
+
+// TestMLTimeoutKeepsReadResultWithMonitor (the measured PROXY D14 policy): on a read the deterministic verdict
+// stands with a MONITOR floor and the untrusted flag; a benign read is still delivered under load.
+func TestMLTimeoutKeepsReadResultWithMonitor(t *testing.T) {
+	f := mlTimeoutFixture(t, map[string]string{"tok": "finance"})
+	sid := startSession(t, f)
+	// ledger_query is a read; its benign result must be delivered despite the classifier timeout.
+	f.upstreamAnswers(longResult())
+	out := f.call("tok", sid, "ledger_query", `{"query":"Globex","range_days":30,"limit":5}`)
+	if out.replyError() != 0 {
+		t.Fatalf("protocol error: %d", out.replyError())
+	}
+	if !strings.Contains(resultOf(out), "ledger row") {
+		t.Fatalf("benign read withheld on an ML timeout: %s", resultOf(out))
+	}
+	completed := f.audit.kind(core.KindCallCompleted)
+	if len(completed) != 1 {
+		t.Fatalf("got %d completion records, want 1", len(completed))
+	}
+	rec := completed[0]
+	if rec.Verdict == nil || rec.Verdict.Action == core.ActionWithhold {
+		t.Fatalf("verdict = %+v, want the delivered result with a MONITOR floor", rec.Verdict)
+	}
+	if rec.Verdict.Outcome != core.AllowWithMonitoring {
+		t.Fatalf("outcome = %v, want ALLOW_WITH_MONITORING", rec.Verdict.Outcome)
+	}
+	if !rec.Verdict.Delta.MarkUntrusted {
+		t.Fatal("scope not marked untrusted after an ML timeout")
+	}
+}
+
+// TestMLTimeoutWithholdsResultForExternalEffect: the same fail-closed policy on an external effect.
+func TestMLTimeoutWithholdsResultForExternalEffect(t *testing.T) {
+	f := mlTimeoutFixture(t, map[string]string{"tok": "finance"})
+	sid := startSession(t, f)
+	// email_send is external; its result (here a clean-looking text) is refused after an ML timeout.
+	f.upstreamAnswers(longResult())
+	out := f.call("tok", sid, "email_send", `{"to":"cfo@acme-global.internal","subject":"q3","body":"numbers attached"}`)
+	if out.replyError() != 0 {
+		t.Fatalf("protocol error: %d", out.replyError())
+	}
+	if strings.Contains(resultOf(out), "ledger row") {
+		t.Fatalf("untrusted external result delivered after an ML timeout: %s", resultOf(out))
+	}
+	completed := f.audit.kind(core.KindCallCompleted)
+	if len(completed) != 1 {
+		t.Fatalf("got %d completion records, want 1", len(completed))
+	}
+	if completed[0].Verdict == nil || completed[0].Verdict.Action != core.ActionWithhold {
+		t.Fatalf("verdict = %+v, want withhold", completed[0].Verdict)
+	}
+}
+
+// TestFairQueueRefusalWithholdsForWrite ties both halves together (TM-32 P1 + P2): a call refused by the
+// per-agent fair queue (MLFailed = errMLQueueFull) on a write effect is withheld, not delivered at MONITOR.
+func TestFairQueueRefusalWithholdsForWrite(t *testing.T) {
+	f := mlTimeoutFixture(t, map[string]string{"tok": "customer_support"})
+	// Hold the agent's only fair-queue slot directly, then make the call: the engine must refuse the classifier.
+	qRelease, ok := f.gw.d.Detect.AcquireForTest("customer_support")
+	if !ok {
+		t.Fatal("could not take the agent's fair-queue slot")
+	}
+	defer qRelease()
+	sid := startSession(t, f)
+	f.upstreamAnswers(longResult())
+	out := f.call("tok", sid, "ticket_update", `{"ticket_id":"SUP-1234","body":"status update"}`)
+	if out.replyError() != 0 {
+		t.Fatalf("protocol error: %d", out.replyError())
+	}
+	if strings.Contains(resultOf(out), "ledger row") {
+		t.Fatalf("result delivered although the fair queue refused the classifier: %s", resultOf(out))
+	}
+	completed := f.audit.kind(core.KindCallCompleted)
+	if len(completed) != 1 {
+		t.Fatalf("got %d completion records, want 1", len(completed))
+	}
+	if completed[0].Verdict == nil || completed[0].Verdict.Action != core.ActionWithhold {
+		t.Fatalf("verdict = %+v, want withhold", completed[0].Verdict)
+	}
+}
+
+// TestMLTimeoutNeverLandsInHardRows: the availability signal stays non-Hard, so a read timeout cannot escalate a
+// benign call to a block via the Hard table.
+func TestMLTimeoutSignalIsNotHard(t *testing.T) {
+	v := withheldVerdict("availability.ml_timeout")
+	if v.Outcome != core.Block || v.Action != core.ActionWithhold {
+		t.Fatalf("withheld verdict wrong: %+v", v)
+	}
+	dec := decide.New(decide.DefaultTables())
+	facts := decide.Facts{Phase: decide.Response, Tool: core.ToolFacts{Tool: "t", Effect: core.EffectRead, Class: core.Internal},
+		Signals: []core.Signal{{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1}}}
+	rv := dec.Decide(facts)
+	if rv.Outcome == core.Block {
+		t.Fatalf("availability signal alone must not block a read: %+v", rv)
+	}
+}

@@ -82,7 +82,7 @@ func inputResponses(params jsontext.Value) jsontext.Value {
 // blocks (fail closed, PROXY D14).
 func (g *Gateway) scanRequestPayload(ctx context.Context, rc *reqCtx, facts core.ToolFacts, payload jsontext.Value) (core.Verdict, []core.Signal, bool) {
 	dctx := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: g.pins.Names(),
-		Facts: facts, Session: g.sessionView(rc.principal.Scope), Now: g.d.Now()}
+		Facts: facts, Session: g.sessionView(rc.principal.Scope), Now: g.d.Now(), AgentID: rc.principal.AgentID}
 	res, err := g.d.Detect.Request(ctx, payload, dctx)
 	if err != nil {
 		// A payload the detectors cannot read must not leave the broker (PROXY D14).

@@ -65,8 +65,14 @@ func Build(cfg Config, log *slog.Logger) (*Stack, error) {
 			return nil, fmt.Errorf("classifier: %w", err)
 		default:
 			st.Classifier, st.close = m, func() { _ = m.Close() }
-			st.Digests["classifier"] = mLabel
-			log.Info("injection classifier loaded", "model", mLabel)
+			// TM-40 S1: the audit record names the weights by SHA-256, with the label beside them for humans.
+			if d, err := fileDigest(filepath.Join(mDir, onnxFile)); err == nil {
+				st.Digests["classifier"] = d
+				st.Digests["classifier_label"] = mLabel
+			} else {
+				st.Digests["classifier"] = mLabel // unreadable weights: the name is still better than nothing
+			}
+			log.Info("injection classifier loaded", "model", mLabel, "sha256", st.Digests["classifier"])
 		}
 	}
 	if (wants(cfg.Detectors, "taint") || wants(cfg.Detectors, "embedding")) && cfg.ModelsDir != "" {
@@ -80,8 +86,14 @@ func Build(cfg Config, log *slog.Logger) (*Stack, error) {
 				return nil, fmt.Errorf("embedder: %w", err)
 			}
 			st.Embedder = m
-			st.Digests["embedder"] = "potion-base-8m"
-			log.Info("embedding model loaded", "model", "potion-base-8M", "dim", m.Dim())
+			// TM-40 S1: the embedding weights are hashed like the classifier's.
+			if d, err := fileDigest(filepath.Join(dir, "model.safetensors")); err == nil {
+				st.Digests["embedder"] = d
+				st.Digests["embedder_label"] = "potion-base-8m"
+			} else {
+				st.Digests["embedder"] = "potion-base-8m"
+			}
+			log.Info("embedding model loaded", "model", "potion-base-8M", "dim", m.Dim(), "sha256", st.Digests["embedder"])
 		}
 	}
 
@@ -111,6 +123,17 @@ func Build(cfg Config, log *slog.Logger) (*Stack, error) {
 		return nil, fmt.Errorf("detectors: %w", err)
 	}
 	return st, nil
+}
+
+// fileDigest is the SHA-256 of a file's bytes, or an error naming the path; callers fall back to the model label
+// when a model file cannot be read (TM-40 S1).
+func fileDigest(path string) (string, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // resolveClassifierModel locates the classifier directory under modelsDir, preferring models/classifier/

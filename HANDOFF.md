@@ -9,13 +9,13 @@ Written 2026-11-30 for whoever picks this up next (friend, teammate, or a fresh 
 - The broker builds, vets, and the full `go test ./...` suite passes.
 - All **9 threat-model controls that were not built** on 2026-11-30 are now implemented and tested, and the next
   passes closed six more partial controls (TM-28 P1, TM-33 P1, TM-36 P1, TM-34 P1, TM-41 P1, TM-41 S2). The
-  catalogue is **135 built / 145, 10 partial, 0 not built** (`techspec/THREAT_MODEL.md` §Coverage summary).
+  catalogue is **141 built / 145, 4 partial, 0 not built** (`techspec/THREAT_MODEL.md` §Coverage summary).
 - The architecture figures come from one source, `writeup/diagram/arch.py` → `arcus-architecture.drawio`, which now
   has three pages: the data path with the controls overlaid, the trust boundaries and control plane, and a 16:9 slide.
   Generated files: `writeup/architecture.{png,svg}`, `writeup/architecture-trust-boundaries.{png,svg}`,
   `writeup/architecture-slides-16x9.png` and `writeup/architecture.pdf` (one page). The console Architecture tab
   repeats the same labels; `techspec/THREAT_MODEL.md` §1.3 lists the same five boundaries.
-- The remaining work is **not** a rewrite: it is (a) submission artefacts, (b) closing the 10 partial controls,
+- The remaining work is **not** a rewrite: it is (a) submission artefacts, (b) closing the 4 partial controls,
   (c) ML quality on the public email/web/log channels, and (d) polish/demo. `TODO.md` has all of it with file
   pointers.
 
@@ -142,7 +142,7 @@ listed in `TODO.md` P1, and in `techspec/THREAT_MODEL.md` “Where the demo depl
 | Item | State |
 |---|---|
 | Code, tests, CI gate | green locally (`go build`, `go vet`, `go test ./...`, `make check`) |
-| Threat model | 42 threats, 145 controls, 135 built / 10 partial / 0 missing, each with a file + test; the totals come from `scripts/tm_counts.py` |
+| Threat model | 42 threats, 145 controls, 141 built / 4 partial / 0 missing, each with a file + test; the totals come from `scripts/tm_counts.py` |
 | Architecture diagram | regenerated PNG/SVG + editable draw.io and generator script |
 | Proposal | `writeup/PROPOSAL.md` updated to 132/145; PDF not exported yet |
 | Eval report | **stale** — must be regenerated from `bench/results/` (P0) |

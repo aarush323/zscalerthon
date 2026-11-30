@@ -88,7 +88,7 @@ func (g *Gateway) filterTools(ctx context.Context, rc *reqCtx, raw jsontext.Valu
 			names[strings.ToLower(defs[i].Name)] = true
 		}
 	}
-	dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: names, Now: g.d.Now()}
+	dc := detect.Context{Snap: rc.snap, Agent: rc.agent, ToolNames: names, Now: g.d.Now(), AgentID: rc.principal.AgentID}
 	server := g.pins.Server()
 	seen := map[string]bool{}
 	for i, t := range tools {
