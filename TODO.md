@@ -20,15 +20,18 @@ work, **★** = “goated” / high-demo-value but optional.
       fetch the classifier release asset anonymously while it is private, so the container/demo build fails.
 - [ ] **Get Sentinel Sandbox access and run Bronze.** Bronze is pass/fail; we cannot self-certify. Capture
       `sentinel check --suite bronze` output, the commit, and the audit log. Add to `writeup/INDEX.md`.
-- [ ] **Regenerate `writeup/EVAL_REPORT.md`** from the current `bench/results/` (it still has Prompt Guard 2 numbers
-      and TBD cells, no `public` suite, no container latency). Use `bench/results/all-*` + `make bench-perf` at
-      `--cpus 4 --memory 8g`. Cite suite sizes, intervals, and the exact model/table digests.
+- [x] **Regenerate `writeup/EVAL_REPORT.md`** from the current `bench/results/`: done 2026-11-30 from
+      `bench/results/all-fixes/` (headline) with `perf-4cpu-ship` and the 20 s `perf-4cpu-bge-top4` run. Suite sizes,
+      intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a
+      "not measured" section with the command for each gap are all in. Container latency is still **not measured**:
+      `cmd/zt-bench` has no container target, so the report names the gap and the command.
 - [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 120/145 controls).
 - [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
       SOC console. Script it so it is repeatable (see ★ Demo theatre below).
-- [ ] **README pinned SHA + quickstart**: verify `README.md` has the quickstart, one-command demo, verify command,
-      and the exact commit the artefacts were built from. Update the SHA at the end of the pass.
+- [ ] **README pinned SHA + quickstart**: quickstart, one-command demo, verify command and the results table are in
+      place. The pinned SHA is still the `PENDING: <commit-sha>` placeholder and is filled at submission, after the
+      final commit.
 
 ## P1 — close the 25 partial controls
 
@@ -111,12 +114,15 @@ All are enumerated in `techspec/THREAT_MODEL.md` “Partial (25)”. Grouped by 
 - [ ] **Make CI green.** `golangci-lint` reports ~250 findings (mostly style/test code) and `govulncheck` never ran
       after it. Trim `.golangci.yml` to meaningful linters (errcheck, govet, staticcheck, ineffassign, unused,
       bodyclose, noctx, gosec where practical), fix those, then re-enable the rest incrementally.
-- [ ] **Runtime reload latency**: p99 27–44 ms idle / 56 ms loaded vs the 50 ms target. Profile the reload path,
-      report it in `EVAL_REPORT.md`; do not hide the loaded number.
+- [ ] **Runtime reload latency**: reported in `EVAL_REPORT.md` §7 with the loaded number (56 ms, over the 50 ms
+      target) and two caveats: the p99 bound is asserted only without `-race`, so CI does not enforce it, and the
+      numbers come from a laptop, not the container. Still open: profile the reload path and save the numbers to a
+      results file.
 - [ ] **Container latency** at `--cpus 4 --memory 8g`: measure and publish (p50/p95/p99 at 256/512/2048 tokens).
-- [ ] Small fixes: `internal/decide/explain.go` hard-codes “Acme” (read from policy); add `internal/quarantine`
-      tests; fix `bench_summary.py` header naming bge for every candidate; warn at startup when decide tables are
-      missing.
+- [ ] Small fixes: `internal/decide/explain.go` hard-codes “Acme” (read from policy); warn at startup when decide
+      tables are missing. Done: `bench_summary.py` now hashes the classifier it was given and prints either the pinned
+      shipped build (digest checked against `deploy/classifier.sha256`) or a "candidate configuration" line, so a
+      candidate never claims bge; `internal/quarantine` has tests (`quarantine_test.go`).
 
 ## ML — “bettering ML” (the biggest quality lever)
 
@@ -194,10 +200,12 @@ Pick 1–2, not all. They should be demoable in under 60 seconds and backed by t
 ## ML / data housekeeping
 
 - [ ] Document the exact artefact set used by the shipped build (model hash, table hash, dataset hashes) in
-      `models/README` and `EVAL_REPORT.md`. The audit record already has an `artefacts` map; make it complete.
+      `models/README` and `EVAL_REPORT.md`. `EVAL_REPORT.md` §3 now lists the classifier, embedder, runtime and the four
+      artefact digests. Still open: dataset hashes, `models/README`, and copying `analysis.Stack.Digests` into
+      `summary.json` so the result files carry them.
 - [ ] Keep `bench/results/all-2026-11-30` and the ablation outputs pinned; do not overwrite them when re-running.
-- [ ] Add a `make bench-public` convenience target (currently the public suite is run through `zt-bench` flags) so the
-      gap is one command.
+- [x] Add a `make bench-public` convenience target: done. It runs the generator and `zt-bench run --suite public`
+      with the same flags and stack as `scripts/bench-all.sh`, and honours `ZT_BENCH_MODELS` / `ZT_BENCH_ARTEFACTS`.
 
 ---
 
