@@ -20,3 +20,9 @@ __pycache__/
 /dist/
 # local copies of deploy/models.lock artefacts (see deploy/fetch-models.sh)
 deploy/cache/
+
+# Local build outputs
+/zt-policy
+/zt-verify
+/zt-bench
+/broker
