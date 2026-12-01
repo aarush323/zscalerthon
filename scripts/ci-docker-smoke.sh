@@ -85,8 +85,11 @@ HTTPServer(("0.0.0.0", 18100), H).serve_forever()
 PY
 STUB_PID=$!
 
+CPUS=$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)
+if [ "$CPUS" -gt 4 ]; then CPUS=4; fi
+
 CID=$(docker run -d --platform linux/amd64 \
-  --cpus 4 --memory 8g \
+  --cpus "$CPUS" --memory 6g \
   --add-host host.docker.internal:host-gateway \
   -p 127.0.0.1:18200:8200 \
   -v "$TMP/catalog:/etc/zt/catalog:ro" \
