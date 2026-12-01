@@ -160,15 +160,16 @@ func NewSandboxWriter(logPath string, priv ed25519.PrivateKey) (*SandboxWriter, 
 	}
 
 	pubPath := SandboxPubKeyPath(logPath)
-	if _, err := os.Stat(pubPath); errors.Is(err, os.ErrNotExist) {
+	_, statErr := os.Stat(pubPath)
+	if nextSeq == 0 || errors.Is(statErr, os.ErrNotExist) {
 		pubData := []byte(base64.StdEncoding.EncodeToString(pub) + "\n")
 		if err := writeFileAtomic(pubPath, pubData, 0o644); err != nil {
 			_ = f.Close()
 			return nil, fmt.Errorf("write public key %s: %w", pubPath, err)
 		}
-	} else if err != nil {
+	} else if statErr != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("stat public key %s: %w", pubPath, err)
+		return nil, fmt.Errorf("stat public key %s: %w", pubPath, statErr)
 	}
 
 	return &SandboxWriter{

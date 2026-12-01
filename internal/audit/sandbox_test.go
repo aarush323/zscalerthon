@@ -424,3 +424,43 @@ func TestSandboxInvalidDecisionRejected(t *testing.T) {
 		t.Fatal("expected invalid decision to be rejected")
 	}
 }
+
+func TestSandboxFreshLogOverwritesStalePubKey(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "audit.jsonl")
+
+	w1, err := NewSandboxWriter(logPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w1.Write(SandboxRecord{Agent: "hr", Tool: "read_document", Decision: "ALLOW", Reason: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate deleting only audit.jsonl while leaving audit.jsonl.pub behind.
+	if err := os.Remove(logPath); err != nil {
+		t.Fatal(err)
+	}
+
+	w2, err := NewSandboxWriter(logPath, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w2.Write(SandboxRecord{Agent: "hr", Tool: "read_document", Decision: "ALLOW", Reason: "fresh"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := w2.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	count, err := VerifySandbox(logPath, "")
+	if err != nil {
+		t.Fatalf("VerifySandbox failed after fresh log with stale .pub: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("expected 1 record, got %d", count)
+	}
+}
