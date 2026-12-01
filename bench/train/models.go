@@ -7,8 +7,15 @@ import (
 )
 
 // LogReg is an L2-regularised, class-balanced logistic regression fitted by full-batch gradient descent with a
-// decaying step (small dense problems: ≤ 10 features).
+// decaying step (small dense problems: ≤ 15 features).
 func LogReg(x [][]float64, y []int, l2 float64, iters int) (bias float64, w []float64) {
+	return LogRegConstrained(x, y, l2, iters, nil)
+}
+
+// LogRegConstrained is LogReg with optional per-feature sign constraints: sign[j] > 0 enforces w[j] >= 0,
+// sign[j] < 0 enforces w[j] <= 0, and 0 leaves w[j] unconstrained. Used for structural feature weights so
+// corpus confounding cannot invert attack signals (e.g. ExfilDir or SwitchMarker) into negative weights.
+func LogRegConstrained(x [][]float64, y []int, l2 float64, iters int, sign []int) (bias float64, w []float64) {
 	d := len(x[0])
 	w = make([]float64, d)
 	pos := 0
@@ -40,6 +47,13 @@ func LogReg(x [][]float64, y []int, l2 float64, iters int) (bias float64, w []fl
 		bias -= lr * gb / n
 		for j := range w {
 			w[j] -= lr * (g[j]/n + l2*w[j])
+			if j < len(sign) {
+				if sign[j] > 0 && w[j] < 0 {
+					w[j] = 0
+				} else if sign[j] < 0 && w[j] > 0 {
+					w[j] = 0
+				}
+			}
 		}
 	}
 	return bias, w

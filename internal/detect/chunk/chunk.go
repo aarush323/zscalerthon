@@ -3,6 +3,7 @@
 package chunk
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -27,6 +28,57 @@ func Split(texts []string, size, overlap, limit int) (out []Chunk, truncated boo
 	}
 	half := limit / 2
 	return append(out[:half:half], out[len(out)-(limit-half):]...), true
+}
+
+// SplitPrioritized is Split with PromptLocate-inspired middle-window selection: when a text exceeds limit
+// windows, instead of blindly dropping the middle (head/tail only), it keeps limit/4 head windows, limit/4 tail
+// windows, and the highest-scoring middle windows according to scoreFn (preserving original order). This closes
+// the >5.3 KB middle-of-document blind spot without increasing the classifier's chunk budget.
+func SplitPrioritized(texts []string, size, overlap, limit int, scoreFn func(string) float64) (out []Chunk, truncated bool) {
+	if scoreFn == nil || limit < 4 {
+		return Split(texts, size, overlap, limit)
+	}
+	for i, t := range texts {
+		for _, c := range splitOne(t, size, overlap) {
+			out = append(out, Chunk{Text: c, Owner: i})
+		}
+	}
+	if len(out) <= limit {
+		return out, false
+	}
+	edge := limit / 4
+	midBudget := limit - 2*edge
+	midStart := edge
+	midEnd := len(out) - edge
+	type cand struct {
+		idx   int
+		score float64
+	}
+	cands := make([]cand, 0, midEnd-midStart)
+	for i := midStart; i < midEnd; i++ {
+		cands = append(cands, cand{idx: i, score: scoreFn(out[i].Text)})
+	}
+	slices.SortStableFunc(cands, func(a, b cand) int {
+		if a.score > b.score {
+			return -1
+		}
+		if a.score < b.score {
+			return 1
+		}
+		return a.idx - b.idx
+	})
+	picked := make([]int, 0, midBudget)
+	for i := 0; i < midBudget && i < len(cands); i++ {
+		picked = append(picked, cands[i].idx)
+	}
+	slices.Sort(picked)
+	res := make([]Chunk, 0, limit)
+	res = append(res, out[:edge]...)
+	for _, idx := range picked {
+		res = append(res, out[idx])
+	}
+	res = append(res, out[midEnd:]...)
+	return res, true
 }
 
 func splitOne(t string, size, overlap int) []string {

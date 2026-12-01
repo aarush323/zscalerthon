@@ -98,7 +98,10 @@ func Run(ctx context.Context, cfg Config, st Stack, log io.Writer) error {
 			x, y = append(x, f.x), append(y, f.Label)
 		}
 	}
-	bias, w := LogReg(x, y, 1e-3, 3000)
+	// Enforce attack features >= 0 and BenignContext (index 9) <= 0 so corpus confounding cannot invert
+	// ExfilDir or SwitchMarker into negative weights.
+	signs := []int{1, 1, 1, 1, 1, 1, 1, 1, 1, -1, 1, 1, 1}
+	bias, w := LogRegConstrained(x, y, 1e-3, 3000, signs)
 	weights := weightsFrom(bias, w)
 	// 2. head on train windows
 	var ex []HeadExample

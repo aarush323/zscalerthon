@@ -14,6 +14,7 @@ import (
 
 	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/detect/chunk"
+	"github.com/aarush323/zscalerthon/internal/detect/structural"
 )
 
 // Model is the loaded classifier. Safe for concurrent use; at most Workers inference calls run at once.
@@ -80,7 +81,9 @@ func (m *Model) Score(ctx context.Context, texts []string, _ core.Channel) ([]fl
 	var chunks []chunk.Chunk
 	for i, t := range texts {
 		out[i] = -1
-		cs, _ := chunk.Split([]string{t}, m.cfg.ChunkChars, m.cfg.OverlapChrs, m.cfg.MaxChunks)
+		cs, _ := chunk.SplitPrioritized([]string{t}, m.cfg.ChunkChars, m.cfg.OverlapChrs, m.cfg.MaxChunks, func(w string) float64 {
+			return structural.Extract(structural.Input{Raw: w, Norm: w}).Score(structural.DefaultWeights)
+		})
 		if len(cs) == 0 || t == "" {
 			out[i] = 0
 		}
