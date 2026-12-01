@@ -241,7 +241,7 @@ func (f *fixture) handle(in Inbound) *testResponder {
 // request builds a stateful-era request for token with optional session ID and params.
 func (f *fixture) request(token, session, method string, params string) *testResponder {
 	in := Inbound{Msg: &jsonrpc.Message{Kind: jsonrpc.KindRequest, ID: jsonrpc.IntID(1), Method: method}, Token: token,
-		HTTP: true, SessionID: session, ReceivedAt: f.now}
+		HTTP: true, SessionID: session}
 	if params != "" {
 		in.Msg.Params = marshalJSONRaw(params)
 	}

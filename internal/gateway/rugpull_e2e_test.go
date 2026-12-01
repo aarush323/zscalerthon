@@ -36,7 +36,7 @@ func (f *fixture) sessionlessList(token, method, params string) *testResponder {
 	if name, needed, err := mcp.NameOf(method, m.Params); err == nil && needed {
 		header[mcp.HeaderName] = name
 	}
-	in := Inbound{Msg: m, Token: token, HTTP: true, ReceivedAt: f.now, Header: header}
+	in := Inbound{Msg: m, Token: token, HTTP: true, Header: header}
 	return f.handle(in)
 }
 

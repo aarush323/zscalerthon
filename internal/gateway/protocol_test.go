@@ -63,7 +63,7 @@ func TestTaskParamRejectedStateless(t *testing.T) {
 	f.upstreamAnswers(`{"tools":[]}`)
 	in := Inbound{Msg: &jsonrpc.Message{Kind: jsonrpc.KindRequest, ID: jsonrpc.IntID(1), Method: "tools/list",
 		Params: marshalJSONRaw(`{"task":{"id":"t-1"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}`)},
-		Token: "tok", HTTP: true, ReceivedAt: f.now,
+		Token: "tok", HTTP: true,
 		Header: map[string]string{"Mcp-Protocol-Version": "2026-07-28", "Mcp-Method": "tools/list"}}
 	out := f.handle(in)
 	if out.replyError() != jsonrpc.CodeInvalidParams {

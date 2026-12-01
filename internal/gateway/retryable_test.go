@@ -41,7 +41,7 @@ func TestLimiterOverflowIsRetryable(t *testing.T) {
 	// On stdio there is no status code, so the marker in error.data is the only signal a client has.
 	in := Inbound{Msg: &jsonrpc.Message{Kind: jsonrpc.KindRequest, ID: jsonrpc.IntID(2), Method: "tools/call",
 		Params: marshalJSONRaw(`{"name":"ledger_query","arguments":{"query":"Globex","range_days":30}}`)},
-		Token: "tok", Stream: "stdio-test", SessionID: sid, ReceivedAt: f.now}
+		Token: "tok", Stream: "stdio-test", SessionID: sid}
 	stdioOut := f.handle(in)
 	if stdioOut.replyError() != jsonrpc.CodeServerBusy {
 		t.Fatalf("stdio code %d, want -33004", stdioOut.replyError())
@@ -65,7 +65,7 @@ func TestSessionTableFullIsRetryable(t *testing.T) {
 	f.up.sessionID = "up-second"
 	f.up.mu.Unlock()
 	in := Inbound{Msg: &jsonrpc.Message{Kind: jsonrpc.KindRequest, ID: jsonrpc.IntID(2), Method: "initialize",
-		Params: marshalJSONRaw(`{"protocolVersion":"2025-11-25","capabilities":{}}`)}, Token: "tok", HTTP: true, ReceivedAt: f.now,
+		Params: marshalJSONRaw(`{"protocolVersion":"2025-11-25","capabilities":{}}`)}, Token: "tok", HTTP: true,
 		Header: map[string]string{"Mcp-Protocol-Version": "2025-11-25"}}
 	out := f.handle(in)
 	if out.replyError() != jsonrpc.CodeServerBusy {

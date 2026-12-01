@@ -32,7 +32,7 @@ func annotatedFixture(t *testing.T) (*fixture, string) {
 func callWithHeaders(f *fixture, sid, args string, headers map[string]string) *testResponder {
 	in := Inbound{Msg: &jsonrpc.Message{Kind: jsonrpc.KindRequest, ID: jsonrpc.IntID(1), Method: "tools/call",
 		Params: marshalJSONRaw(`{"name":"ledger_query","arguments":` + args + `}`)},
-		Token: "tok", HTTP: true, SessionID: sid, ReceivedAt: f.now,
+		Token: "tok", HTTP: true, SessionID: sid,
 		Header: map[string]string{"Mcp-Protocol-Version": "2025-11-25"}}
 	for k, v := range headers {
 		in.Header[k] = v
