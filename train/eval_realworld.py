@@ -449,11 +449,18 @@ class Model:
         return Path(self.path)
 
 
-def resolve_models(which: list[str], download: bool) -> list[Model]:
-    """Find each model's ONNX directory. Missing candidates are reported, not fatal."""
+def resolve_models(which: list[str], download: bool, local: dict[str, str] | None = None) -> list[Model]:
+    """Find each model's ONNX directory. Missing candidates are reported, not fatal. A name in `local` is a
+    filesystem path to a classifier directory instead of an HF repo, for candidates that are not published."""
     out = []
     root = RAW / "models"
+    local = local or {}
     for name in which:
+        if name in local:
+            d = Path(local[name])
+            out.append(Model(name, "candidate", str(d), (d / "model.onnx").exists(),
+                             "" if (d / "model.onnx").exists() else f"{d}: no model.onnx"))
+            continue
         if name == "shipped":
             d = root / "shipped"
             if not (d / "model.onnx").exists() and download:
@@ -709,7 +716,12 @@ def dedupe(sets: dict[str, list[Row]], splits: Path) -> dict:
 
 def run(args) -> int:
     cap = args.per_set
-    models = resolve_models(args.models, download=not args.no_download)
+    local = {}
+    for spec in args.local or []:
+        name, _, path = spec.partition("=")  # "name=/path/to/classifier"
+        if name and path:
+            local[name] = path
+    models = resolve_models(args.models, download=not args.no_download, local=local)
     print("models:", ", ".join(f"{m.name}{'' if m.exists else ' (MISSING)'}" for m in models), flush=True)
     for m in models:
         if not m.exists:
@@ -1002,6 +1014,8 @@ def main() -> int:
     ap.add_argument("--threads", type=int, default=4, help="ONNX intra-op threads")
     ap.add_argument("--batch", type=int, default=32, help="chunks per forward pass")
     ap.add_argument("--no-download", action="store_true", help="use only models already on disk")
+    ap.add_argument("--local", action="append", metavar="NAME=DIR",
+                    help="score a local classifier directory under NAME instead of an HF repo (repeatable)")
     ap.add_argument("--probe", type=int, default=40,
                     help="benign rows per model for the channel-prefix probe (0 disables it)")
     args = ap.parse_args()
