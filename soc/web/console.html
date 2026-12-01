@@ -417,7 +417,8 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
         <div class="glass sc"><span class="k">Latency overhead · p99</span><span class="v">17.1<small>ms</small></span><span class="t">target ≤ 150 ms</span><p>All detectors on, 4 cores, 50 requests a second. p50 12.3 ms; 24.2 ms p99 at 2,048 tokens.</p></div>
         <div class="glass sc"><span class="k">Policy hot reload · p99</span><span class="v">&lt;50<small>ms</small></span><span class="t">0 mixed decisions</span><p>64 workers deciding through 100 signed reloads; atomic snapshot swap, no restart.</p></div>
         <div class="glass sc"><span class="k">Tamper detection</span><span class="v">15<small>of 15</small></span><span class="t">every attack caught</span><p>Edit, insert, delete, reorder, truncate and forged checkpoints, each named with its line.</p></div>
-        <div class="glass sc"><span class="k">Threat model</span><span class="v">42<small>threats</small></span><span class="t">132 controls built</span><p>Mapped to OWASP Top 10 for LLM Applications 2025, OWASP Agentic threats and MITRE ATLAS.</p></div>
+        <div class="glass sc"><span class="k">Threat model</span><span class="v">143<small>/145</small></span><span class="t">42 threats · 0 missing</span><p>Mapped to OWASP Top 10 for LLM Applications 2025, OWASP Agentic threats and MITRE ATLAS (2 partial).</p></div>
+        <div class="glass sc"><span class="k">Sentinel Sandbox · Live Gemma 4</span><span class="v">0.0<small>%</small></span><span class="t">ASR · 135/135 runs</span><p>BRONZE: PASS &amp; AUDIT: PASS (5/5 tamper). 100% benign utility, 91.7% under attack, 0.0% false blocks across Replay &amp; Live LLM.</p></div>
       </div>
       <div class="grid" style="margin-top:14px">
         <div class="glass c7"><div class="ph"><h2>Where held-out attacks were stopped</h2><span class="sub">230 attacks</span></div><div class="pb" id="stopBars"></div></div>
@@ -761,7 +762,7 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
     ["1", "Agent → broker", "Strict JSON-RPC decode, then offline JWT verify: issuer, audience, typ at+jwt, expiry, JWKS key and jti replay. A session stays bound to the principal that opened it.", "internal/identity/verifier.go"],
     ["2", "Broker → upstream", "Client tokens are never forwarded and headers are built fresh. stdio runs one child per agent with no ZT_* environment; HTTP runs one isolated client, circuit breaker and credential per agent.", "internal/upstream/multi.go"],
     ["3", "Broker → evidence", "Records are hash-linked and each signed checkpoint is cosigned by zt-witness in its own container and UID, then copied to an anchor directory the broker cannot rewrite.", "internal/audit/witness.go"],
-    ["4", "Operator → policy", "Only a DSSE-signed bundle loads. A reload validates, needs a higher bundle_version and swaps one immutable snapshot.", "internal/policy/loader.go"],
+    ["4", "Operator → policy", "Only a DSSE-signed bundle loads. Policy, catalog, and agent token reloads validate first and swap one immutable snapshot with zero restarts.", "internal/policy/loader.go"],
     ["5", "Operator → broker", "Admin and metrics are read-only on loopback. Private keys must be 0400/0600 or startup is refused.", "internal/config/keymode.go"]
   ];
   function drawArch() {
@@ -772,10 +773,10 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
     function label(x, y, t, c, an) { var n = sv("text", { class: "lbl", x: x, y: y, fill: c, "text-anchor": an || "start" }, t); g.appendChild(n); return n; }
     g.appendChild(sv("path", { class: "e req flow", d: "M162 128 H1036", "stroke-opacity": .5 }));
     g.appendChild(sv("path", { class: "e req flow", d: "M1036 190 H1004 V250 H824 M752 280 V306 H162", "stroke-opacity": .5 }));
-    [["01", "Identity", "JWT · JWKS · jti"], ["02", "Protocol", "schema · bounds"], ["03", "Policy", "least privilege"], ["04", "Action checks", "DLP · taint"], ["05", "Decision", "risk × impact"]].forEach(function (s, i) { var x = x0 + i * st; node(x, 98, s[0], s[1], s[2], i === 4); if (i) path("req", "M" + (x - 16) + " 128 H" + (x - 2), "ah"); });
+    [["01", "Identity", "JWT · JWKS · jti"], ["02", "Protocol", "schema · bounds"], ["03", "Policy", "least privilege"], ["04", "Action checks", "DLP · taint · req ML"], ["05", "Decision", "risk × impact"]].forEach(function (s, i) { var x = x0 + i * st; node(x, 98, s[0], s[1], s[2], i === 4); if (i) path("req", "M" + (x - 16) + " 128 H" + (x - 2), "ah"); });
     path("req", "M162 128 H212", "ah"); label(150, 118, "call + JWT", "#a9c1e4");
     path("req", "M980 128 H1036", "ah");
-    node(x0 + 4 * st, 220, "06", "Output scan", "classifier · blobs"); node(x0 + 3 * st, 220, "07", "Sanitise", "strip · quarantine"); node(x0, 220, "", "Session state", "1,024 · 16 per agent");
+    node(x0 + 4 * st, 220, "06", "Output scan", "ONNX · embed · blobs"); node(x0 + 3 * st, 220, "07", "Sanitise", "purify · quarantine"); node(x0, 220, "", "Session state", "1,024 · 16 per agent");
     path("req", "M1036 190 H1004 V250 H980", "ah"); label(1010, 208, "result", "#a9c1e4");
     path("req", "M838 250 H824", "ah"); path("req", "M752 280 V306 H162", "ah"); label(372, 300, "clean result to agent", "#a9c1e4");
     path("su", "M908 98 V78 H1012 V277 H1036", "av"); label(916, 72, "STEP-UP", "#a3a5ff");
