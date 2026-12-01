@@ -37,7 +37,7 @@ func Decode(s string) []Decoded {
 			c := append(append([]Encoding(nil), chain...), d.Chain...)
 			n, _ := Normalize(d.Text)
 			out = append(out, Decoded{Chain: c, Text: n})
-			walk(d.Text, c)
+			walk(n, c)
 		}
 	}
 	walk(s, nil)
@@ -59,9 +59,16 @@ func decodeOnce(text string) []Decoded {
 		add(Hex, d)
 	}
 	if percentSeq.MatchString(text) {
-		if d, err := url.PathUnescape(text); err == nil {
-			add(Percent, d)
-		}
+		// Decode valid %XX sequences without failing the whole string when an unrelated "%" (e.g. "50% off")
+		// appears alongside percent-encoded text.
+		d := percentSeq.ReplaceAllStringFunc(text, func(m string) string {
+			u, err := url.PathUnescape(m)
+			if err != nil {
+				return m
+			}
+			return u
+		})
+		add(Percent, d)
 	}
 	if htmlEntity.MatchString(text) {
 		add(HTML, html.UnescapeString(text))

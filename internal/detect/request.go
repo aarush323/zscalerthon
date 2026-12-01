@@ -22,6 +22,7 @@ type RequestResult struct {
 	CarriedClasses []core.Class // classes the outbound content carries (POLICY EvaluateFlows input)
 	TaintedBytes   int          // tainted bytes this call would send (applied to the ledger only if it executes)
 	Truncated      bool
+	MLFailed       error // classifier error or timeout on high-risk argument scoring (TM-01 P1)
 }
 
 // Request scans tool arguments (DETECT §5–§7, §11) for one call.
@@ -70,14 +71,22 @@ func (e *Engine) Request(ctx context.Context, args jsontext.Value, dc Context) (
 	}
 
 	classes := map[core.Class]bool{}
-	for _, lv := range free {
+	structScores := make([]float64, len(free))
+	for i, lv := range free {
 		if e.enabled("structural") {
-			_, _, sigs := e.structuralSignals(lv, dc, out.External, true)
+			_, s, sigs := e.structuralSignals(lv, dc, out.External, true)
+			structScores[i] = s
 			out.Signals = append(out.Signals, sigs...)
 		}
 		if e.enabled("dlp") && e.dlp != nil {
 			out.Signals = append(out.Signals, e.dlpSignals(lv, org, out.External, classes)...)
 		}
+	}
+	// TM-01 P1: score high-risk argument leaves (write/external/admin tools or external sinks) through the
+	// embedding head and budgeted/fair-queued classifier, skipping if a Hard signal already fired.
+	highRisk := (dc.Tool != nil && dc.Tool.Effect >= core.EffectWrite) || out.External
+	if highRisk && len(free) > 0 && !hasHardSignal(out.Signals) {
+		e.requestML(ctx, free, structScores, dc, &out)
 	}
 	if out.External && e.enabled("taint") && dc.Session.Taint != nil {
 		ts, bytes := e.taintSignals(free, all, dc)
@@ -100,6 +109,102 @@ func (e *Engine) Request(ctx context.Context, args jsontext.Value, dc Context) (
 		out.CarriedClasses = append(out.CarriedClasses, c)
 	}
 	return out, ctx.Err()
+}
+
+func hasHardSignal(sigs []core.Signal) bool {
+	for _, s := range sigs {
+		if s.Hard {
+			return true
+		}
+	}
+	return false
+}
+
+// requestML runs the embedding head and budgeted/fair-queued classifier over high-risk argument leaves
+// (TM-01 P1). Timeouts and fair-queue refusals record MLFailed without returning a deterministic error, so the
+// call degrades to MONITOR + untrusted scope rather than hard-blocking on classifier latency.
+func (e *Engine) requestML(ctx context.Context, free []leafView, structScores []float64, dc Context, out *RequestResult) {
+	wantEmb := e.head != nil && e.embedder != nil && e.enabled("embedding")
+	wantClf := e.classifier != nil && e.enabled("classifier")
+	if !wantEmb && !wantClf {
+		return
+	}
+	comps := make([]Components, len(free))
+	var embTexts, mlTexts []string
+	var embIdx, mlIdx []int
+	for i, lv := range free {
+		comps[i] = Components{Structural: structScores[i], Embedding: -1, Classifier: -1}
+		primary := lv.primaryScanText()
+		if wantEmb && len(primary) >= 20 {
+			embTexts = append(embTexts, primary)
+			embIdx = append(embIdx, i)
+		}
+		if wantClf && len(primary) >= 40 {
+			mlTexts = append(mlTexts, classifierText(core.ChannelArg, primary))
+			mlIdx = append(mlIdx, i)
+		}
+		for _, extra := range lv.extraScanTexts() {
+			if wantEmb && len(extra) >= 20 {
+				embTexts = append(embTexts, extra)
+				embIdx = append(embIdx, i)
+			}
+			if wantClf && len(extra) >= 40 {
+				mlTexts = append(mlTexts, classifierText(core.ChannelArg, extra))
+				mlIdx = append(mlIdx, i)
+			}
+		}
+	}
+	if len(embTexts) > 0 {
+		for k, p := range e.headScores(embTexts) {
+			comps[embIdx[k]].Embedding = max(comps[embIdx[k]].Embedding, p)
+		}
+	}
+	if len(mlTexts) > 0 {
+		if dc.AgentID != "" {
+			if release, ok := e.mlq.acquire(dc.AgentID); ok {
+				defer release()
+			} else {
+				out.MLFailed = errMLQueueFull
+				out.Signals = append(out.Signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1,
+					Rule: "classifier/fair_queue", Note: "argument ML skipped: agent at fair-queue cap"})
+			}
+		}
+		if out.MLFailed == nil {
+			budget := min(e.clfBudget, 350*time.Millisecond)
+			cctx, cancel := context.WithTimeout(ctx, budget)
+			got, err := e.classifier.Score(cctx, mlTexts, core.ChannelArg)
+			cancel()
+			for k, p := range got {
+				if p >= 0 {
+					comps[mlIdx[k]].Classifier = max(comps[mlIdx[k]].Classifier, float64(p))
+				}
+			}
+			if err != nil {
+				out.MLFailed = err
+				out.Signals = append(out.Signals, core.Signal{ID: "availability.detector_timeout", Family: core.FamilyAvailability, PValue: 1,
+					Rule: "classifier/budget", Note: "argument classifier did not finish within budget"})
+			}
+		}
+	}
+	for i, c := range comps {
+		if c.Embedding < 0 && c.Classifier < 0 {
+			continue
+		}
+		fused := e.stacker.Fuse(c)
+		if fused < 0.50 {
+			continue // keep benign write/external args quiet below the label threshold
+		}
+		rule := "fusion/noisy-or"
+		if e.stacker != nil {
+			rule = "fusion/stacker"
+		}
+		out.Signals = append(out.Signals, core.Signal{
+			ID: c.dominant(), Family: core.FamilyInjection, Score: float32(fused),
+			PValue: e.conformal.PValue(core.ChannelArg, fused),
+			Where:  []core.Span{{Path: free[i].leaf.Path, End: len(free[i].leaf.Text)}},
+			Rule:   rule, Taxonomy: []string{"OWASP-LLM01"}, Note: "arg_ml: " + c.note(),
+		})
+	}
 }
 
 // dlpSignals turns DLP hits in one request leaf into signals; classes collects the data classes carried.

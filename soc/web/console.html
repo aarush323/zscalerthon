@@ -742,24 +742,24 @@ button.pill { cursor: pointer; justify-self: start; } button.pill:hover { color:
   var archDrawn = false;
   /* One source of truth: writeup/diagram/arch.py draws the printed figures. These arrays repeat its labels. */
   var ARCH_CTL = [
-    ["Pinned inputSchema", "internal/gateway/schema.go"],
-    ["Schema bounds · 64 KiB · depth 32", "internal/gateway/schema.go"],
-    ["Admission 256 · 32 per agent", "internal/gateway/limit.go"],
+    ["Pinned inputSchema · signed pins", "internal/gateway/schema.go"],
+    ["HTML / TokenBreak / decode views", "internal/detect/normalize/markup.go"],
+    ["Admission 256 · 32 / ML queue 8", "internal/detect/mlqueue.go"],
     ["Sessions 1,024 · 16 per agent", "internal/gateway/sessions.go"],
-    ["Blob decode ≤ 256 KiB", "internal/detect/fields/fields.go"],
+    ["High-risk arg ML · early-exit ≥0.98", "internal/detect/request.go"],
     ["DLP-redacted logs · previews", "internal/logging/redact.go"],
     ["Cross-agent · Hard BLOCK", "internal/decide/decide.go"],
     ["Read-only root · key mode check", "deploy/docker-compose.yml"]
   ];
   var ARCH_OUT = [
-    ["ALLOW", "risk < 0.20 · no floor", "--allow"],
-    ["ALLOW_WITH_MONITORING", "risk ≥ 0.20 · narrowed step-up", "--monitor"],
+    ["ALLOW", "risk < 0.20 · resp < 0.50", "--allow"],
+    ["ALLOW_WITH_MONITORING", "risk ≥ 0.20 · resp 0.50–0.80", "--monitor"],
     ["STEP_UP_VALIDATION", "risk ≥ 0.55 · context raise", "--stepup"],
-    ["BLOCK", "policy · Hard · risk ≥ 0.85", "--block"]
+    ["BLOCK", "policy · Hard · risk ≥ 0.85 · resp ≥ 0.80", "--block"]
   ];
   var ARCH_TB = [
     ["1", "Agent → broker", "Strict JSON-RPC decode, then offline JWT verify: issuer, audience, typ at+jwt, expiry, JWKS key and jti replay. A session stays bound to the principal that opened it.", "internal/identity/verifier.go"],
-    ["2", "Broker → upstream", "Client tokens are never forwarded and headers are built fresh. stdio runs one child per agent with no ZT_* environment. The demo HTTP upstream shares one client.", "internal/upstream/http.go"],
+    ["2", "Broker → upstream", "Client tokens are never forwarded and headers are built fresh. stdio runs one child per agent with no ZT_* environment; HTTP runs one isolated client, circuit breaker and credential per agent.", "internal/upstream/multi.go"],
     ["3", "Broker → evidence", "Records are hash-linked and each signed checkpoint is cosigned by zt-witness in its own container and UID, then copied to an anchor directory the broker cannot rewrite.", "internal/audit/witness.go"],
     ["4", "Operator → policy", "Only a DSSE-signed bundle loads. A reload validates, needs a higher bundle_version and swaps one immutable snapshot.", "internal/policy/loader.go"],
     ["5", "Operator → broker", "Admin and metrics are read-only on loopback. Private keys must be 0400/0600 or startup is refused.", "internal/config/keymode.go"]

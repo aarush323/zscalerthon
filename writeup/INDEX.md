@@ -7,7 +7,7 @@ Techfest IIT Bombay × Zscaler, ZeroTrust AI. Everything the submission contains
 | Technical proposal (≤ 5 pages) | `writeup/PROPOSAL.md` (PDF export in the Drive folder) |
 | Architecture diagram | `writeup/architecture.png` and `.svg` (data path), `writeup/architecture-trust-boundaries.png` and `.svg` (trust boundaries and control plane), `writeup/architecture-slides-16x9.png` (slides), `writeup/architecture.pdf` (one page). Source of truth: `writeup/diagram/arch.py` → `arcus-architecture.drawio`. Live version in the console under Architecture. |
 | Security evaluation report (≤ 5 pages) | `writeup/EVAL_REPORT.md` |
-| Threat model and coverage | `techspec/THREAT_MODEL.md` (42 threats, 145 controls, 141 built / 4 partial / 0 missing; the totals come from `scripts/tm_counts.py`, OWASP LLM 2025, OWASP Agentic, MITRE ATLAS) |
+| Threat model and coverage | `techspec/THREAT_MODEL.md` (42 threats, 145 controls, 143 built / 2 partial / 0 missing; the totals come from `scripts/tm_counts.py`, OWASP LLM 2025, OWASP Agentic, MITRE ATLAS) |
 | Per-agent least-privilege policy | `policy/acme.yaml`, tests in `policy/tests/` |
 | Public code repository (MIT) | `github.com/aarush323/zscalerthon`; pinned commit `PENDING: <commit-sha>`, recorded in `README.md` and to be filled at submission |
 | One-command demo | `sh scripts/demo.sh`; site at http://127.0.0.1:8090, console at http://127.0.0.1:8090/console |

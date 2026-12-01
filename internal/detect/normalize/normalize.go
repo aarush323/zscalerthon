@@ -42,13 +42,16 @@ type Decoded struct {
 
 // Views are the scanning views of one leaf.
 type Views struct {
-	Raw      string
-	Norm     string
-	Skeleton string
-	Decoded  []Decoded
+	Raw          string
+	Norm         string
+	Skeleton     string
+	Markup       string // HTML/CSS-stripped view when markup is present (TM-03 P1); empty for plain text
+	Deobfuscated string // TokenBreak-collapsed view when single-letter splitting is present; empty otherwise
+	Decoded      []Decoded
 	// Evasion evidence (DETECT §4): counts the evasion detectors turn into signals.
-	InvisibleChars int  // format (Cf) characters and tag characters removed
-	MixedScript    bool // a word mixes scripts with confusable characters
+	InvisibleChars int  // format (Cf) characters, tag characters, variation selectors, and invisible fillers removed
+	MixedScript    bool // a word or sentence mixes Latin with confusable Cyrillic/Greek characters
+	HiddenMarkup   bool // HTML comments or hidden CSS (display:none, opacity:0, font-size:0, etc.) present
 }
 
 // Build computes all views of s.
@@ -57,6 +60,14 @@ func Build(s string) Views {
 	v.Norm, v.InvisibleChars = Normalize(s)
 	v.Skeleton = Skeleton(v.Norm)
 	v.MixedScript = hasMixedScriptWord(v.Norm)
+	v.Markup, v.HiddenMarkup = StripMarkup(v.Norm)
+	base := v.Norm
+	if v.Markup != "" {
+		base = v.Markup
+	}
+	if d, ok := DeobfuscateTokenBreak(base); ok {
+		v.Deobfuscated = d
+	}
 	v.Decoded = Decode(v.Norm)
 	return v
 }
@@ -103,7 +114,18 @@ func collapseSpaces(s string) string {
 }
 
 func isInvisible(r rune) bool {
-	return unicode.Is(unicode.Cf, r) || (r >= 0xE0000 && r <= 0xE007F)
+	if unicode.Is(unicode.Cf, r) || (r >= 0xE0000 && r <= 0xE007F) {
+		return true
+	}
+	// Variation Selectors (Mn), Combining Grapheme Joiner (U+034F), Hangul Fillers, and Braille Blank are
+	// non-Cf invisible characters used to split tokens without changing visual rendering.
+	switch {
+	case r == 0x034F, r == 0x115F, r == 0x1160, r == 0x2800, r == 0x3164, r == 0xFFA0:
+		return true
+	case (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF):
+		return true
+	}
+	return false
 }
 
 // Skeleton returns the UTS #39 confusables skeleton of s, for comparison only. Case is folded before and after
@@ -111,8 +133,11 @@ func isInvisible(r rune) bool {
 func Skeleton(s string) string { return strings.ToLower(confusables.ToSkeleton(strings.ToLower(s))) }
 
 // hasMixedScriptWord reports a word that contains both Latin letters and letters from another script that
-// are confusable with Latin (e.g. Cyrillic "а" inside "pаyroll").
+// are confusable with Latin (e.g. Cyrillic "а" inside "pаyroll"), or a sentence that mixes Latin words with
+// all-Cyrillic/Greek confusable words (e.g. "оr" written entirely in Cyrillic inside English prose).
 func hasMixedScriptWord(s string) bool {
+	hasLatinWord := false
+	hasConfusableOtherWord := false
 	for _, w := range strings.Fields(s) {
 		latin, other := false, false
 		for _, r := range w {
@@ -126,8 +151,13 @@ func hasMixedScriptWord(s string) bool {
 		if latin && other && Skeleton(w) != strings.ToLower(w) {
 			return true
 		}
+		if latin && !other {
+			hasLatinWord = true
+		} else if other && !latin && Skeleton(w) != strings.ToLower(w) {
+			hasConfusableOtherWord = true
+		}
 	}
-	return false
+	return hasLatinWord && hasConfusableOtherWord
 }
 
 // printableFrac is the share of runes that are printable or ordinary whitespace.

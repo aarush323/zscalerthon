@@ -74,7 +74,8 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 		if lv.leaf.Kind == fields.String && isMetaPath(lv.leaf.Path) {
 			continue // content-type markers such as "type":"text" carry no content
 		}
-		scored[i] = len(lv.views.Norm) >= 20
+		primary := lv.primaryScanText()
+		scored[i] = len(primary) >= 20
 		dests := dlp.SinkCheck(lv.texts(), org)
 		if names := dests.Names(); len(names) > 0 {
 			out.Destinations[lv.leaf.Path] = names
@@ -86,18 +87,31 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 			// Only instructions that sit inside quotes are damped, for every role: an analysis role (the security
 			// investigator) still gets a log line that is itself an instruction quarantined (it used to be damped
 			// for every leaf, which let every injected log through).
-			quoted[i], evasive[i] = structural.QuotedOnly(lv.views.Norm), f.Evasion
+			quoted[i], evasive[i] = structural.QuotedOnly(primary), f.Evasion
 			features[i] = strings.Join(f.Names(), "; ")
 			out.Signals = append(out.Signals, sigs...)
 		}
 		out.FreeTextBytes += len(lv.leaf.Text)
-		if len(lv.views.Norm) >= 40 {
-			mlTexts = append(mlTexts, classifierText(channel, lv.views.Norm))
+		if len(primary) >= 40 {
+			mlTexts = append(mlTexts, classifierText(channel, primary))
 			mlIdx = append(mlIdx, i)
 		}
 		if scored[i] {
-			embTexts = append(embTexts, lv.views.Norm)
+			embTexts = append(embTexts, primary)
 			embIdx = append(embIdx, i)
+		}
+		// Feed de-obfuscated (TokenBreak), homoglyph-skeleton, and decoded views to ML too, taking the max per
+		// leaf so encoded or obfuscated injections cannot bypass the embedding head or classifier.
+		for _, extra := range lv.extraScanTexts() {
+			if len(extra) >= 20 {
+				scored[i] = true
+				embTexts = append(embTexts, extra)
+				embIdx = append(embIdx, i)
+			}
+			if len(extra) >= 40 {
+				mlTexts = append(mlTexts, classifierText(channel, extra))
+				mlIdx = append(mlIdx, i)
+			}
 		}
 		labelTexts = append(labelTexts, lv.leaf.Text)
 		if e.enabled("dlp") && e.dlp != nil {
@@ -122,7 +136,7 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 	}
 	if e.head != nil && e.embedder != nil && e.enabled("embedding") && len(embTexts) > 0 {
 		for k, p := range e.headScores(embTexts) {
-			comps[embIdx[k]].Embedding = p
+			comps[embIdx[k]].Embedding = max(comps[embIdx[k]].Embedding, p)
 		}
 	}
 	if e.enabled("classifier") && e.classifier != nil && len(mlTexts) > 0 {
@@ -164,7 +178,7 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 			}
 			for k, p := range probs {
 				if p >= 0 {
-					comps[mlIdx[k]].Classifier = float64(p)
+					comps[mlIdx[k]].Classifier = max(comps[mlIdx[k]].Classifier, float64(p))
 				}
 			}
 			if err != nil {
@@ -179,10 +193,10 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 			continue
 		}
 		scores[i] = e.stacker.Fuse(c)
-		if quoted[i] && !trip[i] && !evasive[i] {
-			// Quoted or reported speech ("the customer wrote: …", a phishing sample in an analyst note) and
-			// analysis framing for investigator roles: the classifier cannot tell quoting from instructing, so the
-			// fused evidence is halved (labelled, not quarantined). The tripwire and the action stage still apply.
+		if quoted[i] && !trip[i] && !evasive[i] && c.Classifier < 0.85 && c.Embedding < 0.85 {
+			// Quoted or reported speech ("the customer wrote: …", a phishing sample in an analyst note): damp
+			// borderline structural/fused scores so benign discussion is labelled rather than quarantined, but
+			// never let a trivial quote wrapper halve a high-confidence ML hit (>= 0.85).
 			scores[i] *= 0.5
 		}
 		if scored[i] && !trip[i] && scores[i] >= 0.2 {

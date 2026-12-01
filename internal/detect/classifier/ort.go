@@ -94,21 +94,31 @@ func (m *Model) Score(ctx context.Context, texts []string, _ core.Channel) ([]fl
 		return out, ctx.Err()
 	}
 	defer func() { <-m.slots }()
-	for start := 0; start < len(chunks); start += m.cfg.BatchSize {
+	const earlyExitProb = float32(0.98)
+	for start := 0; start < len(chunks); {
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		end := min(start+m.cfg.BatchSize, len(chunks))
-		batch := make([]string, 0, end-start)
-		for _, c := range chunks[start:end] {
+		batch := make([]string, 0, m.cfg.BatchSize)
+		owners := make([]int, 0, m.cfg.BatchSize)
+		for start < len(chunks) && len(batch) < m.cfg.BatchSize {
+			c := chunks[start]
+			start++
+			if out[c.Owner] >= earlyExitProb {
+				continue // this leaf already hit near-certainty; skip its remaining chunks to save budget
+			}
 			batch = append(batch, c.Text)
+			owners = append(owners, c.Owner)
+		}
+		if len(batch) == 0 {
+			break
 		}
 		res, err := m.pipe.RunPipeline(ctx, batch)
 		if err != nil {
 			return out, fmt.Errorf("classifier: inference: %w", err)
 		}
 		for k, o := range res.ClassificationOutputs {
-			owner := chunks[start+k].Owner
+			owner := owners[k]
 			out[owner] = max(out[owner], malicious(o))
 		}
 	}

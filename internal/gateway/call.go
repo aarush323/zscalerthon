@@ -176,6 +176,10 @@ func (g *Gateway) decideRequest(ctx context.Context, c *call, sv core.SessionVie
 	_, sp = g.stage(ctx, rc, "decide")
 	c.verdict = g.d.Decide.Decide(decide.Facts{Phase: decide.Request, AgentID: rc.principal.AgentID, Tool: c.facts, Policy: pf,
 		Signals: c.signals, Session: sv, External: req.External})
+	if req.MLFailed != nil {
+		c.verdict.Delta.MarkUntrusted = true
+		c.verdict.Outcome = core.Stricter(c.verdict.Outcome, core.AllowWithMonitoring)
+	}
 	sp.End()
 	rc.stages.Decide = since(g.d.Now(), t2)
 

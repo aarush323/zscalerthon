@@ -25,7 +25,7 @@ work, **★** = “goated” / high-demo-value but optional.
       intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a
       "not measured" section with the command for each gap are all in. Container latency is still **not measured**:
       `cmd/zt-bench` has no container target, so the report names the gap and the command.
-- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 141/145 controls by `scripts/tm_counts.py`).
+- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 143/145 controls by `scripts/tm_counts.py`).
 - [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
       SOC console. The first four are scripted in `sh scripts/demo-theatre.sh` (★ Demo theatre, done); record
@@ -34,9 +34,9 @@ work, **★** = “goated” / high-demo-value but optional.
       place. The pinned SHA is still the `PENDING: <commit-sha>` placeholder and is filled at submission, after the
       final commit.
 
-## P1 — close the 4 partial controls
+## P1 — close the 2 partial controls
 
-All are enumerated in `techspec/THREAT_MODEL.md` “Partial (4)”. The counts in this file and in every other doc come
+All are enumerated in `techspec/THREAT_MODEL.md` “Partial (2)”. The counts in this file and in every other doc come
 from `python3 scripts/tm_counts.py`, which parses the §3 status column; run it with `--check` after editing the table.
  Grouped by code area. Six were closed on
 2026-11-30: TM-33 P1 (session map cap + TTL), TM-28 P1 (`params.task` rejected), TM-36 P1 (`quarantine_sha256`
@@ -46,15 +46,16 @@ pinned, drift is Hard) and TM-25 P1 (signed-pin re-approval without restart, `pi
 enforced, cross-server collision fail-closed).
 
 ### Detection quality on the request path
-- [ ] **TM-01 P1 — score arguments with ML, not only the structural scorer.** `internal/detect/request.go` sends
-      only structural features; `internal/detect/engine.go` gives the classifier/embed head to results and tool
-      definitions. Route high-risk argument leaves (write/external/admin tools) through the same classifier, under
-      the existing 700 ms budget. Prove with `bench/suites/injection` channel `arg` (42 cases) and the benign-real
-      false-block rate.
-- [ ] **TM-03 P1 — strip HTML/markup before scoring** while keeping the raw text in audit evidence. Today hidden
-      spans and comments are scanned in place, which inflates benign pages and weakens exact-pattern hits.
-      Add a `detect/normalize` markup view (tags, comments, CSS `display:none`, zero-width) and feed both views.
-      Watch false blocks on `H01`/`H04`.
+- [x] **TM-01 P1 — score arguments with ML, not only the structural scorer.** Done 2026-12-01. High-risk argument
+      leaves (`write`/`external`/`admin` tools or external sinks) now run the `potion` embedding head and budgeted,
+      fair-queued classifier (`internal/detect/request.go` `requestML`), degrading gracefully on ML timeout via
+      `RequestResult.MLFailed`. `TestRequestMLScoresHighRiskWriteArgsAndSkipsReads`.
+- [x] **TM-03 P1 — strip HTML/markup before scoring** while keeping the raw text in audit evidence. Done 2026-12-01.
+      `internal/detect/normalize/markup.go` (`StripMarkup`, `DeobfuscateTokenBreak`) strips HTML tags (rejoining
+      inline tag splits), extracts hidden comments and CSS `display:none`/`opacity:0`/`font-size:0` text
+      (`evasion.hidden_markup`), collapses TokenBreak single-letter splits, and feeds markup/deobfuscated/skeleton/
+      decoded views to structural + ML (`TestStripMarkupExtractsHiddenAndRejoinsInlineTags`,
+      `TestMarkupTokenBreakAndDecodedReachClassifier`, `TestQuotedOnlyDoesNotBypassHighConfidenceML`).
 - [ ] **TM-06 P1 — per-channel decision thresholds.** `internal/decide/tables.go` uses fixed 0.50/0.80; per-channel
       conformal p-values are already recorded. Calibrate thresholds per channel from the benign split and store in
       the decide tables (versioned). This is the cleanest fix for the log-channel false-positive risk.

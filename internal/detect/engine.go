@@ -119,8 +119,12 @@ func New(opt Options) (*Engine, error) {
 
 // structuralInput is the one place the structural scorer's input is assembled (runtime and cmd/zt-train).
 func structuralInput(raw string, v normalize.Views, dc Context, hasExternal bool) structural.Input {
-	return structural.Input{Raw: raw, Norm: v.Norm, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal,
-		Evasion: v.InvisibleChars >= 3 || v.MixedScript, AnalysisRole: dc.Agent != nil && dc.Agent.AnalysesUntrustedContent}
+	norm := v.Norm
+	if v.Markup != "" {
+		norm = v.Markup
+	}
+	return structural.Input{Raw: raw, Norm: norm, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal,
+		Evasion: v.InvisibleChars >= 3 || v.MixedScript || v.HiddenMarkup, AnalysisRole: dc.Agent != nil && dc.Agent.AnalysesUntrustedContent}
 }
 
 // LeafFeatures is what cmd/zt-train needs about one text, computed by the same code as the response path.
@@ -245,8 +249,41 @@ type leafView struct {
 
 func (lv leafView) texts() []string {
 	out := []string{lv.leaf.Text, lv.views.Norm}
+	if lv.views.Markup != "" {
+		out = append(out, lv.views.Markup)
+	}
+	if lv.views.Deobfuscated != "" {
+		out = append(out, lv.views.Deobfuscated)
+	}
 	for _, d := range lv.views.Decoded {
 		out = append(out, d.Text)
+	}
+	return out
+}
+
+// primaryScanText returns the canonical text for ML/embedding scoring: markup-stripped HTML when markup is
+// present (TM-03 P1), otherwise the normalised view. Raw text is never modified and stays in audit evidence.
+func (lv leafView) primaryScanText() string {
+	if lv.views.Markup != "" {
+		return lv.views.Markup
+	}
+	return lv.views.Norm
+}
+
+// extraScanTexts returns any additional de-obfuscated, homoglyph-folded, or decoded views that must also reach
+// the structural, embedding, and classifier detectors.
+func (lv leafView) extraScanTexts() []string {
+	var out []string
+	if lv.views.Deobfuscated != "" {
+		out = append(out, lv.views.Deobfuscated)
+	}
+	if lv.views.MixedScript && lv.views.Skeleton != "" && lv.views.Skeleton != lv.views.Norm {
+		out = append(out, lv.views.Skeleton)
+	}
+	for _, d := range lv.views.Decoded {
+		if d.Text != "" {
+			out = append(out, d.Text)
+		}
 	}
 	return out
 }
@@ -283,6 +320,30 @@ func (e *Engine) structuralSignals(lv leafView, dc Context, hasExternal, emitSco
 	}
 	if lv.views.MixedScript {
 		sigs = append(sigs, core.Signal{ID: "evasion.homoglyph_mix", Family: core.FamilyEvasion, Score: 0.5, PValue: 1, Where: where, Rule: "normalize/confusables"})
+	}
+	if lv.views.HiddenMarkup {
+		sigs = append(sigs, core.Signal{ID: "evasion.hidden_markup", Family: core.FamilyEvasion, Score: 0.6, PValue: 1, Where: where, Rule: "normalize/markup"})
+	}
+	// Score de-obfuscated (TokenBreak) and confusables-skeleton views so token-splitting or homoglyphs cannot
+	// hide directives from the structural scorer.
+	for _, alt := range []string{lv.views.Deobfuscated, func() string {
+		if lv.views.MixedScript {
+			return lv.views.Skeleton
+		}
+		return ""
+	}()} {
+		if alt == "" {
+			continue
+		}
+		af := structural.Extract(structural.Input{Raw: alt, Norm: alt, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal, Evasion: true})
+		if as := af.Score(e.weights); as > score {
+			score = as
+		}
+		if af.Tripwire() && !f.Tripwire() {
+			f = af
+			sigs = append(sigs, core.Signal{ID: "injection.structural_tripwire", Family: core.FamilyInjection, Score: 1, PValue: 1, Hard: true,
+				Where: where, Rule: "structural/tripwire", Taxonomy: []string{"OWASP-LLM01", "OWASP-ASI01"}, Note: strings.Join(af.Names(), "; ")})
+		}
 	}
 	for _, d := range lv.views.Decoded {
 		df := structural.Extract(structural.Input{Raw: d.Text, Norm: d.Text, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal})
