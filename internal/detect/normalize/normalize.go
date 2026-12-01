@@ -26,12 +26,13 @@ type Encoding string
 
 // Encodings recognised by Decode.
 const (
-	Base64  Encoding = "base64"
-	Hex     Encoding = "hex"
-	Percent Encoding = "percent"
-	HTML    Encoding = "html"
-	Escape  Encoding = "unicode_escape"
-	ROT13   Encoding = "rot13"
+	Base64      Encoding = "base64"
+	Hex         Encoding = "hex"
+	Percent     Encoding = "percent"
+	HTML        Encoding = "html"
+	Escape      Encoding = "unicode_escape"
+	ROT13       Encoding = "rot13"
+	UnicodeTags Encoding = "unicode_tags"
 )
 
 // Decoded is one decoded view: the chain of encodings that produced it and its normalised text.
@@ -50,6 +51,7 @@ type Views struct {
 	Decoded      []Decoded
 	// Evasion evidence (DETECT §4): counts the evasion detectors turn into signals.
 	InvisibleChars int  // format (Cf) characters, tag characters, variation selectors, and invisible fillers removed
+	ANSISequences  int  // ANSI/CSI/OSC terminal escape sequences stripped (Trail of Bits mcp-context-protector)
 	MixedScript    bool // a word or sentence mixes Latin with confusable Cyrillic/Greek characters
 	HiddenMarkup   bool // HTML comments or hidden CSS (display:none, opacity:0, font-size:0, etc.) present
 }
@@ -57,7 +59,12 @@ type Views struct {
 // Build computes all views of s.
 func Build(s string) Views {
 	v := Views{Raw: s}
-	v.Norm, v.InvisibleChars = Normalize(s)
+	// Decode Unicode Tag ASCII smuggling (U+E0020..U+E007E) before Normalize strips tag chars, so hidden
+	// instructions and attacker destinations still reach structural, DLP, and ML detectors.
+	smuggled := decodeUnicodeTags(s)
+	cleaned, ansi := stripANSI(s)
+	v.ANSISequences = ansi
+	v.Norm, v.InvisibleChars = Normalize(cleaned)
 	v.Skeleton = Skeleton(v.Norm)
 	v.MixedScript = hasMixedScriptWord(v.Norm)
 	v.Markup, v.HiddenMarkup = StripMarkup(v.Norm)
@@ -69,6 +76,12 @@ func Build(s string) Views {
 		v.Deobfuscated = d
 	}
 	v.Decoded = Decode(v.Norm)
+	if smuggled != "" {
+		n, _ := Normalize(smuggled)
+		if n != "" {
+			v.Decoded = append(v.Decoded, Decoded{Chain: []Encoding{UnicodeTags}, Text: n})
+		}
+	}
 	return v
 }
 

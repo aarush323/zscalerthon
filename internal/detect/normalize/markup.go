@@ -29,6 +29,10 @@ var (
 	// tokenBreakSpace matches runs of ≥5 single ASCII letters separated by single spaces, e.g. "i g n o r e".
 	// Requiring ≥5 letters avoids false triggers on short acronyms or prose like "a b c d".
 	tokenBreakSpace = regexp.MustCompile(`\b[A-Za-z](?: [A-Za-z]){4,}\b`)
+
+	// ansiEscapeRe matches CSI (\x1b[...cmd) and OSC (\x1b]...\x07 or \x1b\\) terminal escape sequences used
+	// to hide text or spoof terminal/log output (Trail of Bits mcp-context-protector).
+	ansiEscapeRe = regexp.MustCompile(`\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))`)
 )
 
 // blockTags are HTML elements that separate words/sentences when stripped (replaced with a space); inline tags
@@ -110,4 +114,33 @@ func DeobfuscateTokenBreak(s string) (string, bool) {
 		return "", false
 	}
 	return out, true
+}
+
+// stripANSI removes ANSI CSI/OSC terminal escape sequences and returns the cleaned string and how many
+// sequences were removed.
+func stripANSI(s string) (string, int) {
+	if !strings.ContainsRune(s, '\x1b') {
+		return s, 0
+	}
+	count := 0
+	out := ansiEscapeRe.ReplaceAllStringFunc(s, func(_ string) string {
+		count++
+		return ""
+	})
+	return out, count
+}
+
+// decodeUnicodeTags extracts ASCII-smuggled payloads encoded in Unicode Tag codepoints (U+E0020..U+E007E,
+// where each tag codepoint maps to ASCII byte r-0xE0000). Returns "" if fewer than 8 tag characters appear.
+func decodeUnicodeTags(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0xE0020 && r <= 0xE007E {
+			b.WriteByte(byte(r - 0xE0000))
+		}
+	}
+	if b.Len() < 8 {
+		return ""
+	}
+	return b.String()
 }

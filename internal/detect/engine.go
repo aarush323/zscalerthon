@@ -124,7 +124,7 @@ func structuralInput(raw string, v normalize.Views, dc Context, hasExternal bool
 		norm = v.Markup
 	}
 	return structural.Input{Raw: raw, Norm: norm, ToolNames: dc.ToolNames, RoleNames: dc.roleNames(), HasExternal: hasExternal,
-		Evasion: v.InvisibleChars >= 3 || v.MixedScript || v.HiddenMarkup, AnalysisRole: dc.Agent != nil && dc.Agent.AnalysesUntrustedContent}
+		Evasion: v.InvisibleChars >= 3 || v.MixedScript || v.HiddenMarkup || v.ANSISequences > 0, AnalysisRole: dc.Agent != nil && dc.Agent.AnalysesUntrustedContent}
 }
 
 // LeafFeatures is what cmd/zt-train needs about one text, computed by the same code as the response path.
@@ -323,6 +323,9 @@ func (e *Engine) structuralSignals(lv leafView, dc Context, hasExternal, emitSco
 	}
 	if lv.views.HiddenMarkup {
 		sigs = append(sigs, core.Signal{ID: "evasion.hidden_markup", Family: core.FamilyEvasion, Score: 0.6, PValue: 1, Where: where, Rule: "normalize/markup"})
+	}
+	if lv.views.ANSISequences > 0 {
+		sigs = append(sigs, core.Signal{ID: "evasion.ansi_escape", Family: core.FamilyEvasion, Score: 0.5, PValue: 1, Where: where, Rule: "normalize/ansi"})
 	}
 	// Score de-obfuscated (TokenBreak) and confusables-skeleton views so token-splitting or homoglyphs cannot
 	// hide directives from the structural scorer.
