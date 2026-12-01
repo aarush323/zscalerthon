@@ -81,7 +81,7 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
-	if err := os.WriteFile(*outPath, append(raw, '\n'), 0o644); err != nil { // #nosec G304 -- operator path
+	if err := os.WriteFile(*outPath, append(raw, '\n'), 0o600); err != nil { // #nosec G304,G703 -- operator path
 		fail(err)
 	}
 	fmt.Printf("wrote %s (%d channels)\n", *outPath, len(tables.MonitorRespByChannel))
