@@ -227,18 +227,18 @@ def page_data_path():
     nw, gap, ry = 196, 22, BY + 96
     cols = [lx + i * (nw + gap) for i in range(5)]
     req = [("key", "Identity", "JWT · JWKS · jti replay"), ("braces", "Protocol + schema", "pinned inputSchema · 64 KiB / depth 32"),
-           ("policy", "Policy engine", "least privilege per agent"), ("scan", "Action checks", "schema · DLP · taint · provenance"),
+           ("policy", "Policy engine", "least privilege per agent"), ("scan", "Action checks", "DLP · taint · provenance · req ML"),
            ("scale", "Decision engine", "risk × impact · 4 outcomes")]
     for i, (ic, t, s) in enumerate(req):
         node(cols[i], ry, nw, 76, ic, BLUE, "#e3ebff", t, s, num=i + 1, accent=(i == 4))
     rsy = BY + 306
-    node(cols[4], rsy, nw, 76, "inspect", BLUE, "#e3ebff", "Output scan", "classifier · embeddings · blob 256 KiB", num=6)
-    node(cols[3], rsy, nw, 76, "eraser", BLUE, "#e3ebff", "Sanitise", "quarantine · redact · label", num=7)
+    node(cols[4], rsy, nw, 76, "inspect", BLUE, "#e3ebff", "Output scan", "ONNX · embed · blob 256 KiB", num=6)
+    node(cols[3], rsy, nw, 76, "eraser", BLUE, "#e3ebff", "Sanitise", "quarantine · purify · redact", num=7)
     node(cols[0], rsy, nw + nw + gap, 76, "gauge", GREEN, GREEN_T, "Adaptive trust", "beta reputation per agent · feeds every decision")
     sy = BY + 500
     svc = [("db", "Session state", "1,024 sessions · 16 per agent"), ("chain", "Audit writer", "chain · Ed25519 · redacted args"),
            ("lock", "Signed policy bundle", "YAML · DSSE · hot reload"), ("archive", "Quarantine store", "originals kept by hash"),
-           ("cpu", "Detection models", "ONNX · on-device · CPU")]
+           ("cpu", "Detection models", "ONNX · fair queue · CPU")]
     for i, (ic, t, s) in enumerate(svc):
         node(cols[i], sy, nw, 76, ic, SLATE, SLATE_T, t, s)
     text(cols[2], BY + 600, BW - 48 - (cols[2] - lx), 44, "Fail modes are declared per tool in policy: if a check cannot run, the call is refused; only reads of Public or Internal data from trusted internal sources continue, flagged as MONITOR.", size=11, color=MUTED, valign="top")
@@ -374,7 +374,7 @@ def page_trust_boundaries():
     zone(EX, EY, EW2, EH, "B3 · EVIDENCE BOUNDARY", "the broker alone cannot rewrite history", "#f8fafc", "#94a3b8")
 
     node(PX + 18, PY + 56, PW - 36, 54, "lock", AMBER, AMBER_T, "DSSE-signed bundle", "Ed25519 · version must rise")
-    node(PX + 18, PY + 118, PW - 36, 54, "policy", AMBER, AMBER_T, "Hot reload", "validate first, then swap one snapshot")
+    node(PX + 18, PY + 118, PW - 36, 54, "policy", AMBER, AMBER_T, "Hot reload", "policy · catalog · token zero-restart reload")
     node(B5X + 18, B5Y + 56, B5W - 36, 54, "gauge", AMBER, AMBER_T, "Admin and /metrics", "read-only · loopback 127.0.0.1:9090")
     node(B5X + 18, B5Y + 118, B5W - 36, 54, "dash", AMBER, AMBER_T, "SOC console and zt-verify", "read the log, need only the public key")
 
@@ -495,7 +495,7 @@ def page_slide():
     zone(300, 132, 1120, 420, "ARCUS BROKER · ENFORCEMENT POINT", "no internet egress · fails closed", BLUE_T, BLUE, dashed=False, strong=True)
     sw, sg = 190, 16
     stages = [("key", "1 Identity", "JWT · JWKS · jti"), ("braces", "2 Protocol", "pinned schema · bounds"),
-              ("policy", "3 Policy", "least privilege"), ("scan", "4 Action checks", "DLP · taint · cross-agent"),
+              ("policy", "3 Policy", "least privilege"), ("scan", "4 Action checks", "DLP · taint · req ML"),
               ("scale", "5 Decide", "risk × impact")]
     for i, (ic, t, s) in enumerate(stages):
         node(320 + i * (sw + sg), 208, sw, 72, ic, BLUE, "#e3ebff", t, s, accent=(i == 4))

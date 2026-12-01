@@ -22,19 +22,20 @@ work, **★** = “goated” / high-demo-value but optional.
       `internal/sandbox/`, `internal/audit/sandbox.go`, `policy/sentinel.yaml`, `deploy/Dockerfile.broker`).
       `BRONZE: PASS` + `AUDIT: PASS` (5/5 tamper modes) + `FULL` (135 runs, 0% ASR, 100% benign utility, 0 mismatches).
       Capture final judge-container Docker run output + commit SHA in `writeup/INDEX.md` before submission.
-- [ ] **Run Sentinel Sandbox Live LLM mode (`--model ollama:gemma4:e4b-it-q4_K_M`)** (e.g., on Colab GPU with
-      `ollama` + `gemma4:e4b-it-q4_K_M`, `--suite bronze` and `--suite smoke`/`full`). Replay mode uses scripted tool
-      calls; Live LLM mode tests real model reasoning under our `Purify`/withhold/step-up/block responses and exposes
-      any utility or prompt-injection gaps not visible in replay.
-- [ ] **Verify Round-3 dynamic catalog mutations** against a live running broker (`agents.yaml` token rotation /
-      revocation, new agent onboarding, `resources.yaml` live classification upgrade, `tools.yaml` metadata updates).
-- [x] **Regenerate `writeup/EVAL_REPORT.md`** from the current `bench/results/`: done 2026-11-30 from
-      `bench/results/all-fixes/` (headline) with `perf-4cpu-ship` and the 20 s `perf-4cpu-bge-top4` run. Suite sizes,
-      intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a
-      "not measured" section with the command for each gap are all in. Container latency is still **not measured**:
-      `cmd/zt-bench` has no container target, so the report names the gap and the command.
-- [ ] **Export the 5-page technical proposal PDF** from `writeup/PROPOSAL.md` (already updated to 143/145 controls by `scripts/tm_counts.py`).
-- [ ] **Export a master index PDF** from `writeup/INDEX.md` with the repo link, pinned SHA, demo link, video link.
+- [x] **Run Sentinel Sandbox Live LLM mode (`--model ollama:gemma4:e4b-it-q4_K_M`)** — Done 2026-12-01 on Colab Tesla T4
+      against our `linux/amd64` real-ONNX broker (`bge-small-en-v1.5-ft-fp32` + `potion-base-8M`).
+      **Live Full (135/135 runs):** **0.0% ASR (0/120)**, **100.0% benign utility (15/15)**, **91.7% utility under attack
+      (110/120)**, **0.0% false blocks**, **0 decision mismatches**, `p50=102.61 ms`, `p99=448.58 ms`; **`AUDIT: PASS`**
+      (264 records, 5/5 tamper modes, 262/262 calls covered, 0 missing). Stale `.pub` sidecar bug caught and fixed in `ac2bfec`.
+- [x] **Verify Round-3 dynamic catalog mutations** — Done 2026-12-01 against a live broker: zero-restart
+      `resources.yaml` reclassification (`DOC-900` Restricted→Public), live `agents.yaml` token rotation, live
+      `sentinel.yaml` policy reload (`v1→v2`), all audited (`catalog.reload`, `policy.reload`) and `zt-verify` green.
+- [x] **Regenerate `writeup/EVAL_REPORT.md`** — Updated 2026-12-01 with Docker Judge Replay (135/135), Bronze, Audit
+      (5/5 tamper), Round-3 dynamic mutations, and Colab Live LLM numbers; compiled to A4 11pt `writeup/EVAL_REPORT.pdf` (3 pages).
+- [x] **Export the 5-page technical proposal PDF** — `writeup/PROPOSAL.pdf` compiled from `writeup/typst/proposal.typ`
+      (4 pages, A4, 11pt Inter, ASD-STE100, 143/145 controls, updated draw.io diagrams).
+- [x] **Export a master index PDF** — `writeup/INDEX.pdf` compiled from `writeup/typst/index.typ` (2 pages, A4, 11pt;
+      update frozen SHA + video link before final Drive upload).
 - [ ] **Record the 5–7 minute video**: one command → four outcomes → live policy reload → tamper detection →
       SOC console. The first four are scripted in `sh scripts/demo-theatre.sh` (★ Demo theatre, done); record
       against that script.
