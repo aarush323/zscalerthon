@@ -58,11 +58,12 @@ type fileStat struct {
 }
 
 type fileCache[T any] struct {
-	mu     sync.RWMutex
-	path   string
-	loaded bool
-	stat   fileStat
-	data   T
+	mu       sync.RWMutex
+	path     string
+	loaded   bool
+	stat     fileStat
+	data     T
+	onReload func(string)
 }
 
 func (c *fileCache[T]) get() (T, error) {
@@ -128,10 +129,31 @@ func (c *fileCache[T]) get() (T, error) {
 		return zero, fmt.Errorf("parse %s: %w", filepath.Base(c.path), err)
 	}
 
+	wasLoaded := c.loaded
 	c.data = parsed
 	c.stat = cur
 	c.loaded = true
+	cb := c.onReload
+	name := filepath.Base(c.path)
+	if wasLoaded && cb != nil {
+		// Notify outside critical work; callback must not re-enter this fileCache.
+		cb(name)
+	}
 	return c.data, nil
+}
+
+// SetOnReload registers a callback invoked whenever agents.yaml, resources.yaml, or tools.yaml
+// is reloaded after initial startup (e.g. for tamper-evident audit logging).
+func (c *Catalog) SetOnReload(fn func(file string)) {
+	c.agents.mu.Lock()
+	c.agents.onReload = fn
+	c.agents.mu.Unlock()
+	c.resources.mu.Lock()
+	c.resources.onReload = fn
+	c.resources.mu.Unlock()
+	c.tools.mu.Lock()
+	c.tools.onReload = fn
+	c.tools.mu.Unlock()
 }
 
 // Catalog provides thread-safe, mtime-based hot-reloading access to the Sentinel Sandbox

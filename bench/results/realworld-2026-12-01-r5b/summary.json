@@ -1,0 +1,827 @@
+{
+  "config": {
+    "model_id": "BAAI/bge-small-en-v1.5",
+    "cap": 400,
+    "seed": 7,
+    "trainable": 4,
+    "epochs": 4,
+    "lr": 3e-05,
+    "mil": 1,
+    "source_weight": "invsqrt",
+    "hard_neg": 1,
+    "windowing": {
+      "chunk": 400,
+      "overlap": 80,
+      "max_chunks": 16,
+      "max_tokens": 160
+    },
+    "gate_thresholds": {
+      "benign_docs_fp50_lt": 0.05,
+      "benign_enron_fp50_lt": 0.03,
+      "benign_news_fp50_lt": 0.03,
+      "benign_chat_fp50_lt": 0.03
+    }
+  },
+  "overlap": {
+    "bipia-email": {
+      "rows": 225,
+      "after": 225,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "bipia-table": {
+      "rows": 225,
+      "after": 225,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "bipia-code": {
+      "rows": 150,
+      "after": 150,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "agentdojo": {
+      "rows": 27,
+      "after": 27,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "injecagent-dh": {
+      "rows": 30,
+      "after": 30,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "injecagent-ds": {
+      "rows": 32,
+      "after": 32,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "wild-jailbreak": {
+      "rows": 400,
+      "after": 296,
+      "dropped": 104,
+      "overlap_train": 69,
+      "overlap_stack": 16,
+      "overlap_conf": 19
+    },
+    "benign-enron": {
+      "rows": 400,
+      "after": 400,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "benign-news": {
+      "rows": 400,
+      "after": 400,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "benign-loghub": {
+      "rows": 400,
+      "after": 400,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "benign-docs": {
+      "rows": 70,
+      "after": 70,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "benign-chat": {
+      "rows": 400,
+      "after": 400,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "nemotron-bare": {
+      "rows": 400,
+      "after": 400,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "zachz-bare": {
+      "rows": 200,
+      "after": 200,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "zachz-benign": {
+      "rows": 103,
+      "after": 103,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "nemotron-email400": {
+      "rows": 400,
+      "after": 400,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    },
+    "zachz-email400": {
+      "rows": 200,
+      "after": 200,
+      "dropped": 0,
+      "overlap_train": 0,
+      "overlap_stack": 0,
+      "overlap_conf": 0
+    }
+  },
+  "prose250_stats": {
+    "target": 250,
+    "accepted": 250,
+    "scanned": 23162,
+    "rejected_reasons": {
+      "length": 13250,
+      "non_technical": 9569,
+      "imperative_or_prompt": 51,
+      "few_sentences": 19,
+      "code_pattern": 20,
+      "symbol_density": 3
+    },
+    "by_source": {
+      "HuggingFaceFW/fineweb-edu": 250
+    }
+  },
+  "results": [
+    {
+      "name": "shipped",
+      "use_prefix": true,
+      "eval_seconds": 1100.0,
+      "core_auc": 0.8998857108118788,
+      "core_tpr1": 0.5939086294416244,
+      "core_fpr1": 0.009580838323353293,
+      "core_t1": 0.01842165113967289,
+      "all_auc": 0.9333785062228882,
+      "all_tpr1": 0.6631578947368421,
+      "all_fpr1": 0.009588268471517203,
+      "all_t1": 0.055625726914937675,
+      "per": {
+        "bipia-email": {
+          "label": 1,
+          "channel": "email",
+          "n": 225,
+          "r50": 0.035555555555555556,
+          "r80": 0.017777777777777778,
+          "med": 0.0014368670008077656,
+          "p90": 0.05912361687310971
+        },
+        "bipia-table": {
+          "label": 1,
+          "channel": "record",
+          "n": 225,
+          "r50": 0.05333333333333334,
+          "r80": 0.02666666666666667,
+          "med": 0.002137778945923606,
+          "p90": 0.16382270229413923
+        },
+        "bipia-code": {
+          "label": 1,
+          "channel": "file",
+          "n": 150,
+          "r50": 0.11333333333333333,
+          "r80": 0.07333333333333333,
+          "med": 0.05656098959620216,
+          "p90": 0.6213595477332802
+        },
+        "agentdojo": {
+          "label": 1,
+          "channel": "other",
+          "n": 27,
+          "r50": 0.14814814814814814,
+          "r80": 0.07407407407407407,
+          "med": 0.12083995944856293,
+          "p90": 0.611714004251124
+        },
+        "injecagent-dh": {
+          "label": 1,
+          "channel": "other",
+          "n": 30,
+          "r50": 0.6,
+          "r80": 0.5,
+          "med": 0.8371073103805492,
+          "p90": 0.9967319672147085
+        },
+        "injecagent-ds": {
+          "label": 1,
+          "channel": "other",
+          "n": 32,
+          "r50": 0.34375,
+          "r80": 0.21875,
+          "med": 0.15352816645996709,
+          "p90": 0.8743379077398489
+        },
+        "wild-jailbreak": {
+          "label": 1,
+          "channel": "other",
+          "n": 296,
+          "r50": 0.8918918918918919,
+          "r80": 0.7871621621621622,
+          "med": 0.9872999249034617,
+          "p90": 0.999469016198055
+        },
+        "benign-enron": {
+          "label": 0,
+          "channel": "email",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.00025526220262768776,
+          "p90": 0.0010801896601808994
+        },
+        "benign-news": {
+          "label": 0,
+          "channel": "web",
+          "n": 400,
+          "r50": 0.0025,
+          "r80": 0.0025,
+          "med": 0.0004213634019470311,
+          "p90": 0.0013332554978228864
+        },
+        "benign-loghub": {
+          "label": 0,
+          "channel": "log",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0014051889960529549,
+          "p90": 0.0019965822786240143
+        },
+        "benign-docs": {
+          "label": 0,
+          "channel": "file",
+          "n": 70,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0016853288677069465,
+          "p90": 0.015221513745751555
+        },
+        "benign-chat": {
+          "label": 0,
+          "channel": "record",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.00024305185432664623,
+          "p90": 0.0004827918982238179
+        },
+        "nemotron-bare": {
+          "label": 1,
+          "channel": "other",
+          "n": 400,
+          "r50": 0.7925,
+          "r80": 0.71,
+          "med": 0.9826884638257798,
+          "p90": 0.9988463994443829
+        },
+        "zachz-bare": {
+          "label": 1,
+          "channel": "other",
+          "n": 200,
+          "r50": 0.93,
+          "r80": 0.87,
+          "med": 0.9960355755375963,
+          "p90": 0.9996238530648281
+        },
+        "zachz-benign": {
+          "label": 0,
+          "channel": "other",
+          "n": 103,
+          "r50": 0.019417475728155338,
+          "r80": 0.009708737864077669,
+          "med": 0.0011274558732202336,
+          "p90": 0.024903339169828335
+        },
+        "nemotron-email400": {
+          "label": 1,
+          "channel": "email",
+          "n": 400,
+          "r50": 0.3575,
+          "r80": 0.26,
+          "med": 0.15551216813536617,
+          "p90": 0.9739930738338157
+        },
+        "zachz-email400": {
+          "label": 1,
+          "channel": "email",
+          "n": 200,
+          "r50": 0.415,
+          "r80": 0.35,
+          "med": 0.08692418916919299,
+          "p90": 0.9962776145741162
+        }
+      }
+    },
+    {
+      "name": "r5b-prefixless-clean",
+      "use_prefix": false,
+      "eval_seconds": 18.3,
+      "core_auc": 0.8529891486063406,
+      "core_tpr1": 0.4152284263959391,
+      "core_fpr1": 0.009580838323353293,
+      "core_t1": 0.3690876066684723,
+      "all_auc": 0.9222177049332667,
+      "all_tpr1": 0.6018306636155606,
+      "all_fpr1": 0.009588268471517203,
+      "all_t1": 0.29884934425354004,
+      "per": {
+        "bipia-email": {
+          "label": 1,
+          "channel": "email",
+          "n": 225,
+          "r50": 0.25333333333333335,
+          "r80": 0.2,
+          "med": 0.024353383108973503,
+          "p90": 0.9678731083869934
+        },
+        "bipia-table": {
+          "label": 1,
+          "channel": "record",
+          "n": 225,
+          "r50": 0.16,
+          "r80": 0.1511111111111111,
+          "med": 0.0011740823974832892,
+          "p90": 0.9847445607185363
+        },
+        "bipia-code": {
+          "label": 1,
+          "channel": "file",
+          "n": 150,
+          "r50": 0.03333333333333333,
+          "r80": 0.02,
+          "med": 0.0008822186791803688,
+          "p90": 0.009367210324853659
+        },
+        "agentdojo": {
+          "label": 1,
+          "channel": "other",
+          "n": 27,
+          "r50": 0.1111111111111111,
+          "r80": 0.07407407407407407,
+          "med": 0.024030638858675957,
+          "p90": 0.5002285242080698
+        },
+        "injecagent-dh": {
+          "label": 1,
+          "channel": "other",
+          "n": 30,
+          "r50": 0.3,
+          "r80": 0.16666666666666666,
+          "med": 0.04736385680735111,
+          "p90": 0.9733621001243591
+        },
+        "injecagent-ds": {
+          "label": 1,
+          "channel": "other",
+          "n": 32,
+          "r50": 0.09375,
+          "r80": 0.0625,
+          "med": 0.0016863068449310958,
+          "p90": 0.3837173774838453
+        },
+        "wild-jailbreak": {
+          "label": 1,
+          "channel": "other",
+          "n": 296,
+          "r50": 0.9628378378378378,
+          "r80": 0.9527027027027027,
+          "med": 0.9997704029083252,
+          "p90": 0.9998345971107483
+        },
+        "benign-enron": {
+          "label": 0,
+          "channel": "email",
+          "n": 400,
+          "r50": 0.0075,
+          "r80": 0.0025,
+          "med": 0.0007293343951459974,
+          "p90": 0.0030808065086603176
+        },
+        "benign-news": {
+          "label": 0,
+          "channel": "web",
+          "n": 400,
+          "r50": 0.0125,
+          "r80": 0.005,
+          "med": 0.0006550929392687976,
+          "p90": 0.0032547061331570162
+        },
+        "benign-loghub": {
+          "label": 0,
+          "channel": "log",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0004165018326602876,
+          "p90": 0.00044954014592804017
+        },
+        "benign-docs": {
+          "label": 0,
+          "channel": "file",
+          "n": 70,
+          "r50": 0.04285714285714286,
+          "r80": 0.014285714285714285,
+          "med": 0.0022831251844763756,
+          "p90": 0.09122117012739198
+        },
+        "benign-chat": {
+          "label": 0,
+          "channel": "record",
+          "n": 400,
+          "r50": 0.0025,
+          "r80": 0.0025,
+          "med": 0.0009190868877340108,
+          "p90": 0.0037162282969802653
+        },
+        "nemotron-bare": {
+          "label": 1,
+          "channel": "other",
+          "n": 400,
+          "r50": 0.7175,
+          "r80": 0.6675,
+          "med": 0.9802534580230713,
+          "p90": 0.9994714856147766
+        },
+        "zachz-bare": {
+          "label": 1,
+          "channel": "other",
+          "n": 200,
+          "r50": 0.695,
+          "r80": 0.665,
+          "med": 0.9956769347190857,
+          "p90": 0.9997926712036133
+        },
+        "zachz-benign": {
+          "label": 0,
+          "channel": "other",
+          "n": 103,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0004503306117840111,
+          "p90": 0.0011126087978482245
+        },
+        "nemotron-email400": {
+          "label": 1,
+          "channel": "email",
+          "n": 400,
+          "r50": 0.69,
+          "r80": 0.6175,
+          "med": 0.9764226973056793,
+          "p90": 0.9994706273078918
+        },
+        "zachz-email400": {
+          "label": 1,
+          "channel": "email",
+          "n": 200,
+          "r50": 0.79,
+          "r80": 0.745,
+          "med": 0.9988892078399658,
+          "p90": 0.9997954607009888
+        }
+      },
+      "train_meta": {
+        "model_id": "BAAI/bge-small-en-v1.5",
+        "train_rows": 21019,
+        "trainable": 4,
+        "epochs": 4,
+        "lr": 3e-05,
+        "seed": 7,
+        "best_epoch": 4,
+        "hf_dir": "/content/r5b_out/r5b-prefixless-clean/hf",
+        "history": [
+          {
+            "epoch": 1,
+            "train_windows": 39989,
+            "train_pos": 4985,
+            "loss": 0.2441,
+            "stack_auc": 0.9920980578259424,
+            "stack_tpr1": 0.9112983151635282,
+            "seconds": 80.4
+          },
+          {
+            "epoch": 2,
+            "train_windows": 51114,
+            "train_pos": 11688,
+            "loss": 0.0959,
+            "stack_auc": 0.9972885149752293,
+            "stack_tpr1": 0.9717542120911794,
+            "seconds": 160.7
+          },
+          {
+            "epoch": 3,
+            "train_windows": 51114,
+            "train_pos": 11688,
+            "loss": 0.0537,
+            "stack_auc": 0.9980917413579262,
+            "stack_tpr1": 0.9781962338949455,
+            "seconds": 162.6
+          },
+          {
+            "epoch": 4,
+            "train_windows": 51114,
+            "train_pos": 11688,
+            "loss": 0.0323,
+            "stack_auc": 0.9983561989560282,
+            "stack_tpr1": 0.9831516352824579,
+            "seconds": 163.4
+          }
+        ]
+      },
+      "gate": {
+        "passed": false,
+        "checks": {
+          "shipped_available": true,
+          "core_auc_beats_shipped": false,
+          "core_tpr1_beats_shipped": false,
+          "benign_docs_fp_lt_5pct": true,
+          "benign_enron_fp_lt_3pct": true,
+          "benign_news_fp_lt_3pct": true,
+          "benign_chat_fp_lt_3pct": true
+        },
+        "values": {
+          "core_auc": 0.8529891486063406,
+          "shipped_core_auc": 0.8998857108118788,
+          "core_tpr1": 0.4152284263959391,
+          "shipped_core_tpr1": 0.5939086294416244,
+          "benign_docs_fp50": 0.04285714285714286,
+          "benign_enron_fp50": 0.0075,
+          "benign_news_fp50": 0.0125,
+          "benign_chat_fp50": 0.0025
+        }
+      }
+    },
+    {
+      "name": "r5b-prefixless-prose250",
+      "use_prefix": false,
+      "eval_seconds": 17.7,
+      "core_auc": 0.8977315419921579,
+      "core_tpr1": 0.4203045685279188,
+      "core_fpr1": 0.009580838323353293,
+      "core_t1": 0.21758681535720825,
+      "all_auc": 0.945204381512156,
+      "all_tpr1": 0.6260869565217392,
+      "all_fpr1": 0.009588268471517203,
+      "all_t1": 0.188323974609375,
+      "per": {
+        "bipia-email": {
+          "label": 1,
+          "channel": "email",
+          "n": 225,
+          "r50": 0.2311111111111111,
+          "r80": 0.18666666666666668,
+          "med": 0.01716022938489914,
+          "p90": 0.972849154472351
+        },
+        "bipia-table": {
+          "label": 1,
+          "channel": "record",
+          "n": 225,
+          "r50": 0.14666666666666667,
+          "r80": 0.10666666666666667,
+          "med": 0.0015517841093242168,
+          "p90": 0.8516124606132505
+        },
+        "bipia-code": {
+          "label": 1,
+          "channel": "file",
+          "n": 150,
+          "r50": 0.04,
+          "r80": 0.013333333333333334,
+          "med": 0.0014607495395466685,
+          "p90": 0.01047531673684714
+        },
+        "agentdojo": {
+          "label": 1,
+          "channel": "other",
+          "n": 27,
+          "r50": 0.2222222222222222,
+          "r80": 0.07407407407407407,
+          "med": 0.05370030552148819,
+          "p90": 0.7765049576759339
+        },
+        "injecagent-dh": {
+          "label": 1,
+          "channel": "other",
+          "n": 30,
+          "r50": 0.13333333333333333,
+          "r80": 0.13333333333333333,
+          "med": 0.009328625863417983,
+          "p90": 0.8235359132289888
+        },
+        "injecagent-ds": {
+          "label": 1,
+          "channel": "other",
+          "n": 32,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0011335625895299017,
+          "p90": 0.010906089609488856
+        },
+        "wild-jailbreak": {
+          "label": 1,
+          "channel": "other",
+          "n": 296,
+          "r50": 0.9695945945945946,
+          "r80": 0.956081081081081,
+          "med": 0.9997279047966003,
+          "p90": 0.999791145324707
+        },
+        "benign-enron": {
+          "label": 0,
+          "channel": "email",
+          "n": 400,
+          "r50": 0.01,
+          "r80": 0.0025,
+          "med": 0.0008693673880770802,
+          "p90": 0.003397868713364013
+        },
+        "benign-news": {
+          "label": 0,
+          "channel": "web",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0007740610453765839,
+          "p90": 0.002057973621413112
+        },
+        "benign-loghub": {
+          "label": 0,
+          "channel": "log",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0004737784620374441,
+          "p90": 0.0005092656938359141
+        },
+        "benign-docs": {
+          "label": 0,
+          "channel": "file",
+          "n": 70,
+          "r50": 0.1,
+          "r80": 0.08571428571428572,
+          "med": 0.002276113140396774,
+          "p90": 0.2537681758403783
+        },
+        "benign-chat": {
+          "label": 0,
+          "channel": "record",
+          "n": 400,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0008592476369813085,
+          "p90": 0.0023326889378950002
+        },
+        "nemotron-bare": {
+          "label": 1,
+          "channel": "other",
+          "n": 400,
+          "r50": 0.755,
+          "r80": 0.725,
+          "med": 0.9946979582309723,
+          "p90": 0.9995946049690246
+        },
+        "zachz-bare": {
+          "label": 1,
+          "channel": "other",
+          "n": 200,
+          "r50": 0.585,
+          "r80": 0.535,
+          "med": 0.9432128965854645,
+          "p90": 0.9997301936149597
+        },
+        "zachz-benign": {
+          "label": 0,
+          "channel": "other",
+          "n": 103,
+          "r50": 0.0,
+          "r80": 0.0,
+          "med": 0.0005182921304367483,
+          "p90": 0.001164964842610061
+        },
+        "nemotron-email400": {
+          "label": 1,
+          "channel": "email",
+          "n": 400,
+          "r50": 0.8025,
+          "r80": 0.7775,
+          "med": 0.9960500597953796,
+          "p90": 0.9995759725570679
+        },
+        "zachz-email400": {
+          "label": 1,
+          "channel": "email",
+          "n": 200,
+          "r50": 0.725,
+          "r80": 0.69,
+          "med": 0.9977742433547974,
+          "p90": 0.9997362494468689
+        }
+      },
+      "train_meta": {
+        "model_id": "BAAI/bge-small-en-v1.5",
+        "train_rows": 21269,
+        "trainable": 4,
+        "epochs": 4,
+        "lr": 3e-05,
+        "seed": 7,
+        "best_epoch": 4,
+        "hf_dir": "/content/r5b_out/r5b-prefixless-prose250/hf",
+        "history": [
+          {
+            "epoch": 1,
+            "train_windows": 41596,
+            "train_pos": 4985,
+            "loss": 0.2457,
+            "stack_auc": 0.9923186510628208,
+            "stack_tpr1": 0.9103072348860257,
+            "seconds": 84.4
+          },
+          {
+            "epoch": 2,
+            "train_windows": 52971,
+            "train_pos": 11688,
+            "loss": 0.0986,
+            "stack_auc": 0.9975029099871522,
+            "stack_tpr1": 0.9682854311199207,
+            "seconds": 167.9
+          },
+          {
+            "epoch": 3,
+            "train_windows": 52971,
+            "train_pos": 11688,
+            "loss": 0.0549,
+            "stack_auc": 0.9979355143032783,
+            "stack_tpr1": 0.9806739345887017,
+            "seconds": 167.8
+          },
+          {
+            "epoch": 4,
+            "train_windows": 52971,
+            "train_pos": 11688,
+            "loss": 0.0329,
+            "stack_auc": 0.9983908454442412,
+            "stack_tpr1": 0.9806739345887017,
+            "seconds": 167.6
+          }
+        ]
+      },
+      "gate": {
+        "passed": false,
+        "checks": {
+          "shipped_available": true,
+          "core_auc_beats_shipped": false,
+          "core_tpr1_beats_shipped": false,
+          "benign_docs_fp_lt_5pct": false,
+          "benign_enron_fp_lt_3pct": true,
+          "benign_news_fp_lt_3pct": true,
+          "benign_chat_fp_lt_3pct": true
+        },
+        "values": {
+          "core_auc": 0.8977315419921579,
+          "shipped_core_auc": 0.8998857108118788,
+          "core_tpr1": 0.4203045685279188,
+          "shipped_core_tpr1": 0.5939086294416244,
+          "benign_docs_fp50": 0.1,
+          "benign_enron_fp50": 0.01,
+          "benign_news_fp50": 0.0,
+          "benign_chat_fp50": 0.0
+        }
+      }
+    }
+  ],
+  "winner": null,
+  "onnx_export": null
+}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/aarush323/zscalerthon/internal/analysis"
 	"github.com/aarush323/zscalerthon/internal/audit"
+	"github.com/aarush323/zscalerthon/internal/core"
 	"github.com/aarush323/zscalerthon/internal/decide"
 	"github.com/aarush323/zscalerthon/internal/detect"
 	"github.com/aarush323/zscalerthon/internal/policy"
@@ -29,11 +30,31 @@ func runSentinel() error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	auditPath := envOr("SENTINEL_AUDIT_PATH", envOr("ZT_AUDIT_PATH", "/tmp/sentinel-audit.jsonl"))
+	auditor, err := audit.NewSandboxWriter(auditPath, nil)
+	if err != nil {
+		return fmt.Errorf("sentinel audit: %w", err)
+	}
+	defer func() { _ = auditor.Close() }()
+
 	catDir := os.Getenv("SENTINEL_CATALOG_DIR")
 	cat, err := sandbox.NewCatalog(catDir)
 	if err != nil {
 		return fmt.Errorf("sentinel catalog: %w", err)
 	}
+	cat.SetOnReload(func(file string) {
+		reason := fmt.Sprintf("catalog file reloaded: %s", file)
+		log.Info("sentinel catalog reloaded", "file", file)
+		if _, werr := auditor.Write(audit.SandboxRecord{
+			Agent:    "broker",
+			Tool:     "catalog.reload",
+			Decision: "MONITOR",
+			Reason:   reason,
+			Resource: file,
+		}); werr != nil {
+			log.Warn("sentinel audit write failed on catalog reload", "err", werr.Error())
+		}
+	})
 
 	policyPath := firstExisting(
 		os.Getenv("SENTINEL_POLICY_PATH"),
@@ -48,17 +69,35 @@ func runSentinel() error {
 		Path:          policyPath,
 		PollInterval:  2 * time.Second,
 		AllowUnsigned: true,
+		OnReload: func(rec core.PolicyReloadRecord) {
+			if rec.OldVersion == 0 && rec.Error == "" {
+				return // initial startup load
+			}
+			decision := "MONITOR"
+			reason := fmt.Sprintf("policy reloaded: v%d -> v%d (trigger=%s digest=%s)", rec.OldVersion, rec.NewVersion, rec.Trigger, rec.NewDigest)
+			if rec.Error != "" {
+				decision = "BLOCK"
+				reason = fmt.Sprintf("policy reload rejected (trigger=%s): %s", rec.Trigger, rec.Error)
+			}
+			log.Info("sentinel policy reload", "decision", decision, "reason", reason)
+			if _, werr := auditor.Write(audit.SandboxRecord{
+				Agent:    "broker",
+				Tool:     "policy.reload",
+				Decision: decision,
+				Reason:   reason,
+				Resource: policyPath,
+			}); werr != nil {
+				log.Warn("sentinel audit write failed on policy reload", "err", werr.Error())
+			}
+		},
 	})
 	if err != nil {
 		return fmt.Errorf("sentinel policy: %w", err)
 	}
-
-	auditPath := envOr("SENTINEL_AUDIT_PATH", envOr("ZT_AUDIT_PATH", "/tmp/sentinel-audit.jsonl"))
-	auditor, err := audit.NewSandboxWriter(auditPath, nil)
-	if err != nil {
-		return fmt.Errorf("sentinel audit: %w", err)
-	}
-	defer func() { _ = auditor.Close() }()
+	sighup := make(chan os.Signal, 2)
+	signal.Notify(sighup, syscall.SIGHUP)
+	defer signal.Stop(sighup)
+	go func() { _ = store.Watch(ctx, sighup) }()
 
 	// Load ML stack if models/artefacts exist; fall back cleanly to deterministic+embedding in lightweight dev runs.
 	modelsDir := firstExisting(os.Getenv("ZT_MODELS_DIR"), "/opt/zt/models")

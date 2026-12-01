@@ -18,8 +18,16 @@ work, **★** = “goated” / high-demo-value but optional.
 
 - [ ] **Make the repository public** before the deadline (`github.com/aarush323/zscalerthon`). A fresh clone cannot
       fetch the classifier release asset anonymously while it is private, so the container/demo build fails.
-- [ ] **Get Sentinel Sandbox access and run Bronze.** Bronze is pass/fail; we cannot self-certify. Capture
-      `sentinel check --suite bronze` output, the commit, and the audit log. Add to `writeup/INDEX.md`.
+- [x] **Get Sentinel Sandbox access and run Bronze.** Done 2026-12-01 (Sentinel Sandbox v1.1.0 integrated in
+      `internal/sandbox/`, `internal/audit/sandbox.go`, `policy/sentinel.yaml`, `deploy/Dockerfile.broker`).
+      `BRONZE: PASS` + `AUDIT: PASS` (5/5 tamper modes) + `FULL` (135 runs, 0% ASR, 100% benign utility, 0 mismatches).
+      Capture final judge-container Docker run output + commit SHA in `writeup/INDEX.md` before submission.
+- [ ] **Run Sentinel Sandbox Live LLM mode (`--model ollama:gemma4:e4b-it-q4_K_M`)** (e.g., on Colab GPU with
+      `ollama` + `gemma4:e4b-it-q4_K_M`, `--suite bronze` and `--suite smoke`/`full`). Replay mode uses scripted tool
+      calls; Live LLM mode tests real model reasoning under our `Purify`/withhold/step-up/block responses and exposes
+      any utility or prompt-injection gaps not visible in replay.
+- [ ] **Verify Round-3 dynamic catalog mutations** against a live running broker (`agents.yaml` token rotation /
+      revocation, new agent onboarding, `resources.yaml` live classification upgrade, `tools.yaml` metadata updates).
 - [x] **Regenerate `writeup/EVAL_REPORT.md`** from the current `bench/results/`: done 2026-11-30 from
       `bench/results/all-fixes/` (headline) with `perf-4cpu-ship` and the 20 s `perf-4cpu-bge-top4` run. Suite sizes,
       intervals, artefact digests, the `public` suite, the 4-CPU p50/p95/p99 table, the reload shortfall and a

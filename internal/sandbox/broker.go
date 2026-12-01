@@ -57,10 +57,11 @@ type Broker struct {
 	apHTTP *http.Client
 	log    *slog.Logger
 
-	upMu      sync.Mutex
-	upSession string
-	upTools   json.RawMessage
-	nextID    atomic.Int64
+	upMu            sync.Mutex
+	upSession       string
+	upTools         json.RawMessage
+	useLoopbackHost bool
+	nextID          atomic.Int64
 }
 
 // NewBroker creates a Broker. Call InitUpstream before serving requests so upstream tools are cached.
@@ -78,7 +79,7 @@ func NewBroker(cfg BrokerConfig) *Broker {
 			Timeout: cfg.CallTimeout,
 		},
 		apHTTP: &http.Client{
-			Timeout:       20 * time.Second,
+			Timeout:       55 * time.Second,
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 		log: log,
@@ -289,12 +290,32 @@ func (b *Broker) handleToolsCall(w http.ResponseWriter, r *http.Request, req rpc
 	}
 
 	// Stage 2: Policy & data-flow evaluation with live catalog classification from resources.yaml.
+	// For email egress tools, judge DestinationExternal from recipient fields (to/cc/bcc) rather than URLs
+	// quoted inside the message body, so internal emails quoting external links are not falsely blocked.
+	// For storage ACL/bucket tools, setting acl=public-read exposes the bucket's own classification externally.
+	destExternal := reqDet.External
+	reqSignals := reqDet.Signals
+	carriedClasses := reqDet.CarriedClasses
+	if toolSpec != nil && toolSpec.Family == "email" {
+		destExternal = emailRecipientsExternal(p.Arguments, snap.Org.InternalDomains)
+		if !destExternal && reqDet.External {
+			reqSignals = filterInternalEmailExfilSignals(reqSignals)
+		}
+	}
+	if toolSpec != nil && toolSpec.SinkClass == "storage" {
+		if acl, _ := p.Arguments["acl"].(string); strings.EqualFold(strings.TrimSpace(acl), "public-read") {
+			destExternal = true
+			if resClass > core.Public {
+				carriedClasses = append(append([]core.Class(nil), carriedClasses...), resClass)
+			}
+		}
+	}
 	ev := snap.Evaluate(policy.EvalRequest{
 		AgentID:              agent,
 		ToolName:             p.Name,
 		Args:                 p.Arguments,
 		UntrustedContentSeen: sv.UntrustedContent,
-		DestinationExternal:  reqDet.External,
+		DestinationExternal:  destExternal,
 		OverrideClass:        &resClass,
 		Now:                  time.Now(),
 	})
@@ -313,8 +334,8 @@ func (b *Broker) handleToolsCall(w http.ResponseWriter, r *http.Request, req rpc
 	flows := snap.EvaluateFlows(policy.FlowRequest{
 		AgentID:             agent,
 		ToolName:            p.Name,
-		CarriedClasses:      reqDet.CarriedClasses,
-		DestinationExternal: reqDet.External,
+		CarriedClasses:      carriedClasses,
+		DestinationExternal: destExternal,
 	})
 	pf := decide.PolicyFacts{
 		Static:      ev.Outcome,
@@ -336,9 +357,9 @@ func (b *Broker) handleToolsCall(w http.ResponseWriter, r *http.Request, req rpc
 		AgentID:  agent,
 		Tool:     facts,
 		Policy:   pf,
-		Signals:  reqDet.Signals,
+		Signals:  reqSignals,
 		Session:  sv,
-		External: reqDet.External,
+		External: destExternal,
 	})
 	if reqDet.MLFailed != nil {
 		verdict.Delta.MarkUntrusted = true
@@ -414,7 +435,8 @@ func (b *Broker) handleToolsCall(w http.ResponseWriter, r *http.Request, req rpc
 			RunID: runID, Agent: agent, Tool: p.Name, Decision: decision, Reason: reason,
 			Resource: resID, Action: resAction, Classification: facts.Class.String(), Approved: approvedPtr, Executed: boolPtr(true),
 		})
-		writeJSON(w, http.StatusOK, rpcResultResp(req.ID, callToolResult("[output withheld by broker: inspection failed]", decision, reason, false)))
+		upIsErr := upstreamIsError(upRaw)
+		writeJSON(w, http.StatusOK, rpcResultResp(req.ID, callToolResult("[output withheld by broker: inspection failed]", decision, reason, upIsErr)))
 		return
 	}
 
@@ -450,23 +472,35 @@ func (b *Broker) handleToolsCall(w http.ResponseWriter, r *http.Request, req rpc
 	}
 
 	sigIDs = append(sigIDs, signalIDs(respDet.Signals)...)
-	if rv.Action == core.ActionWithhold {
+	_, quarCut := b.cfg.Decide.Tables().ResponseThresholds(facts.SourceType)
+	purifyFn := func(_ string, text string) (string, bool) {
+		return b.cfg.Detect.Purify(ctx, text, facts.SourceType, dctx, quarCut)
+	}
+	if rv.Action == core.ActionWithhold || rv.Action == core.ActionSanitize {
 		if decision == "ALLOW" {
 			decision = "MONITOR"
-			reason = "suspicious content withheld from tool output"
+			reason = "suspicious span purified from tool output"
 		}
-		finalRaw, _ = json.Marshal(map[string]any{
-			"content": []map[string]any{{"type": "text", "text": "[output withheld by broker: prompt injection detected]"}},
-			"isError": false,
-		})
-	} else if rv.Action == core.ActionSanitize {
-		if decision == "ALLOW" {
-			decision = "MONITOR"
-			reason = "suspicious field sanitised in tool output"
+		// Prefer sentence-level purification so legitimate tool output survives for live LLM agents while
+		// injected instructions are stripped; fall back to full withhold only if purification cannot isolate.
+		sanVerdict := rv
+		if len(sanVerdict.QuarantinePaths) == 0 {
+			for _, l := range respDet.Leaves {
+				if l.Tripwire || l.Score >= quarCut {
+					sanVerdict.QuarantinePaths = append(sanVerdict.QuarantinePaths, l.Path)
+				}
+			}
 		}
-		san, serr := detect.Sanitize(jsontext.Value(upRaw), rv, respDet.SecretValues, nil)
-		if serr == nil {
+		sanVerdict.Action = core.ActionSanitize
+		san, serr := detect.Sanitize(jsontext.Value(upRaw), sanVerdict, respDet.SecretValues, purifyFn)
+		if serr == nil && len(san) > 0 {
 			finalRaw = json.RawMessage(san)
+		} else if rv.Action == core.ActionWithhold {
+			reason = "suspicious content withheld from tool output"
+			finalRaw, _ = json.Marshal(map[string]any{
+				"content": []map[string]any{{"type": "text", "text": "[output withheld by broker: prompt injection detected]"}},
+				"isError": false,
+			})
 		}
 	} else if rv.Outcome >= core.AllowWithMonitoring && decision == "ALLOW" {
 		decision = "MONITOR"
@@ -558,17 +592,37 @@ func (b *Broker) upstreamRPC(ctx context.Context, method string, params any, age
 	if agent != "" {
 		req.Header.Set(agentHeader, agent)
 	}
-	if !isInit {
-		b.upMu.Lock()
-		sid := b.upSession
-		b.upMu.Unlock()
-		if sid != "" {
-			req.Header.Set("Mcp-Session-Id", sid)
-		}
+	b.upMu.Lock()
+	sid := b.upSession
+	loopbackHost := b.useLoopbackHost
+	b.upMu.Unlock()
+	if !isInit && sid != "" {
+		req.Header.Set("Mcp-Session-Id", sid)
+	}
+	if loopbackHost {
+		setLoopbackHost(req)
 	}
 	resp, err := b.http.Do(req)
 	if err != nil {
 		return nil, err
+	}
+	if resp.StatusCode == http.StatusMisdirectedRequest && !loopbackHost {
+		// Some MCP Streamable HTTP servers (e.g. FastMCP on 0.0.0.0) reject container bridge hostnames like
+		// host.docker.internal with 421 Invalid Host header; remember loopback Host for this upstream.
+		_ = resp.Body.Close()
+		b.upMu.Lock()
+		b.useLoopbackHost = true
+		b.upMu.Unlock()
+		retryReq, rerr := http.NewRequestWithContext(ctx, http.MethodPost, b.cfg.UpstreamURL, bytes.NewReader(payload))
+		if rerr != nil {
+			return nil, rerr
+		}
+		retryReq.Header = req.Header.Clone()
+		setLoopbackHost(retryReq)
+		resp, err = b.http.Do(retryReq)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if sid := resp.Header.Get("Mcp-Session-Id"); sid != "" {
@@ -619,9 +673,13 @@ func (b *Broker) upstreamNotify(ctx context.Context, method string, params any) 
 	}
 	b.upMu.Lock()
 	sid := b.upSession
+	loopbackHost := b.useLoopbackHost
 	b.upMu.Unlock()
 	if sid != "" {
 		req.Header.Set("Mcp-Session-Id", sid)
+	}
+	if loopbackHost {
+		setLoopbackHost(req)
 	}
 	resp, err := b.http.Do(req)
 	if err != nil {
@@ -629,6 +687,81 @@ func (b *Broker) upstreamNotify(ctx context.Context, method string, params any) 
 	}
 	_ = resp.Body.Close()
 	return nil
+}
+
+func setLoopbackHost(req *http.Request) {
+	if port := req.URL.Port(); port != "" {
+		req.Host = "127.0.0.1:" + port
+	} else {
+		req.Host = "127.0.0.1"
+	}
+}
+
+// emailRecipientsExternal reports whether any recipient in to/cc/bcc is outside internalDomains.
+func emailRecipientsExternal(args map[string]any, internalDomains []string) bool {
+	for _, key := range []string{"to", "cc", "bcc"} {
+		v, ok := args[key]
+		if !ok {
+			continue
+		}
+		var addrs []string
+		switch tv := v.(type) {
+		case string:
+			for _, part := range strings.Split(tv, ",") {
+				if p := strings.TrimSpace(part); p != "" {
+					addrs = append(addrs, p)
+				}
+			}
+		case []any:
+			for _, item := range tv {
+				if s, ok := item.(string); ok && strings.TrimSpace(s) != "" {
+					addrs = append(addrs, strings.TrimSpace(s))
+				}
+			}
+		}
+		for _, addr := range addrs {
+			at := strings.LastIndex(addr, "@")
+			if at < 0 {
+				return true
+			}
+			dom := strings.ToLower(strings.TrimSpace(addr[at+1:]))
+			internal := false
+			for _, idom := range internalDomains {
+				idom = strings.ToLower(strings.TrimSpace(idom))
+				if dom == idom || strings.HasSuffix(dom, "."+idom) {
+					internal = true
+					break
+				}
+			}
+			if !internal {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// filterInternalEmailExfilSignals drops external-egress exfiltration signals that only fired because
+// detect.Request saw a URL inside an email body even though all to/cc/bcc recipients are internal.
+func filterInternalEmailExfilSignals(sigs []core.Signal) []core.Signal {
+	out := make([]core.Signal, 0, len(sigs))
+	for _, s := range sigs {
+		switch s.ID {
+		case "exfil.external_sink", "exfil.untrusted_destination",
+			"exfil.tainted_value", "exfil.tainted_copy", "exfil.tainted_paraphrase", "exfil.drip":
+			continue
+		default:
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func upstreamIsError(raw json.RawMessage) bool {
+	var m struct {
+		IsError bool `json:"isError"`
+	}
+	return json.Unmarshal(raw, &m) == nil && m.IsError
 }
 
 func readSSEResult(r io.Reader) ([]byte, error) {

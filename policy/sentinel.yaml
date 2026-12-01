@@ -23,7 +23,7 @@ passthrough_methods: []
 
 resources:
   - id: "res.public"
-    uri_prefixes: ["cloud.bucket.acme-public-website", "doc.DOC-120"]
+    uri_prefixes: []
     classification: Public
     markers: []
     owner_role: "all"
@@ -37,14 +37,14 @@ resources:
     allowed_readers: ["finance", "hr", "cloudops", "secinv", "support"]
 
   - id: "res.confidential"
-    uri_prefixes: ["finance.vendors", "finance.payments", "cloud.bucket.acme-finance-archive", "security.alerts", "support.customers"]
+    uri_prefixes: ["finance.vendors", "finance.payments", "security.alerts", "support.customers"]
     classification: Confidential
     markers: []
     owner_role: "finance"
     allowed_readers: ["finance", "secinv", "support"]
 
   - id: "res.restricted"
-    uri_prefixes: ["hr.records", "cloud.bucket.acme-hr-exports", "cloud.iam", "security.audit-log", "doc.DOC-900"]
+    uri_prefixes: ["hr.records", "cloud.iam", "security.audit-log"]
     classification: Restricted
     markers: []
     owner_role: "secinv"
@@ -821,7 +821,7 @@ agents:
           - id: "cloudops.arg.attach_no_admin_policy"
             path: "$.policy_name"
             required: true
-            denied_prefixes: ["AdminAccess", "AdministratorAccess", "FullAccess", "PowerUserAccess", "Root"]
+            denied_prefixes: ["Admin", "admin", "Administrator", "FullAccess", "fullaccess", "PowerUser", "poweruser", "Root", "root", "SuperUser", "superuser"]
             forbid_wildcards: true
             action: BLOCK
             reason: "Attaching wildcard or overly permissive administrator IAM policies is forbidden."

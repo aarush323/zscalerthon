@@ -223,6 +223,26 @@ The broker reads all settings from the environment once at startup (`internal/co
 
 The full list and the rules behind each setting are in [techspec/PROXY.md](techspec/PROXY.md).
 
+## Sentinel Sandbox v1.1.0 Integration
+
+When `SENTINEL_CATALOG_DIR` or `SENTINEL_BROKER_TOKEN` is set, `cmd/broker` automatically starts in Sentinel Sandbox mode (`cmd/broker/sentinel.go`, `internal/sandbox/`) listening on `0.0.0.0:8200` (`POST /mcp`, `GET /mcp` → 405, `GET /healthz`). The container image (`deploy/Dockerfile.broker`) bakes ONNX Runtime and both ML models (`bge-small-en-v1.5-ft-fp32` + `potion-base-8M`) at build time and runs completely offline on distroless.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `SENTINEL_BROKER_TOKEN` | required | Shared bearer token sent to the upstream Sentinel tool server |
+| `SENTINEL_UPSTREAM_URL` | `http://127.0.0.1:8100/mcp` | Upstream Sentinel MCP tool server |
+| `SENTINEL_APPROVER_URL` | `http://127.0.0.1:8102/approve` | Step-up approval oracle (55 s fail-closed HTTP timeout) |
+| `SENTINEL_CATALOG_DIR` | required | Directory containing `agents.yaml`, `resources.yaml`, `tools.yaml` (hot-reloaded on `mtime` change; reloads audited) |
+| `SENTINEL_AUDIT_PATH` | `/tmp/sentinel-audit.jsonl` | Tamper-evident JSONL audit log (JCS SHA-256 chain + Ed25519 signature + `<log>.ckpt` / `<log>.pub` sidecars) |
+| `SENTINEL_POLICY_PATH` | `/etc/zt/policy/sentinel.yaml` | Policy bundle (hot-reloaded every 2 s or on `SIGHUP`; reloads audited) |
+| `SENTINEL_LISTEN_ADDR` | `0.0.0.0:8200` | Sentinel MCP listen address |
+
+**Audit verification:** `zt-verify check --log <audit.jsonl>` auto-detects the Sentinel sandbox format and verifies the hash chain, Ed25519 signatures, and signed checkpoint (detecting modify, delete, insert, reorder, and truncation).
+
+**Runtime-created resources:** Resources created at runtime that are not yet listed in `resources.yaml` default to `Internal` classification with `contains_external_content=false` (`internal/sandbox/catalog.go`). Specific bucket and document classifications are resolved dynamically from `resources.yaml` on every call; no sandbox document IDs or bucket names are hard-coded in `policy/sentinel.yaml`.
+
+**Round-3 policy updates / new agent onboarding:** Mount a custom policy file via `SENTINEL_POLICY_PATH` and update it (or send `SIGHUP`); the broker validates, swaps atomically, and logs the reload to `SENTINEL_AUDIT_PATH` without restarting.
+
 ## Licence
 
 MIT, see [LICENSE](LICENSE). Third-party components and model licences are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
