@@ -62,10 +62,14 @@ func main() {
 			continue
 		}
 		n := len(xs)
-		refLabel := tailShare(ref[ch], label0, n)
-		refQuar := tailShare(ref[ch], quar0, n)
-		labelC := cutFor(xs, refLabel)
-		quarC := cutFor(xs, refQuar)
+		// The reference's own rate is a count on its calibration set; carry the *count* and scale it to this
+		// model's set size, so no float rounding can move a cut by a whole leaf.
+		refLabelCount := tailCount(ref[ch], label0)
+		refQuarCount := tailCount(ref[ch], quar0)
+		refLabel := float64(refLabelCount) / math.Max(1, float64(len(ref[ch])))
+		refQuar := float64(refQuarCount) / math.Max(1, float64(len(ref[ch])))
+		labelC := cutFor(xs, allowedFor(refLabelCount, len(ref[ch]), n))
+		quarC := cutFor(xs, allowedFor(refQuarCount, len(ref[ch]), n))
 		if quarC < labelC {
 			quarC = labelC
 		}
@@ -83,25 +87,29 @@ func main() {
 	fmt.Printf("wrote %s (%d channels)\n", *outPath, len(tables.MonitorRespByChannel))
 }
 
-// tailShare is the share of n benign calibration leaves at or above cut c for channel ch: the false-alter rate a
-// cut of c would produce on that calibration set.
-func tailShare(xs []float64, c float64, n int) float64 {
-	if len(xs) == 0 || n == 0 {
-		return 0
-	}
-	ge := len(xs) - sort.SearchFloat64s(xs, c)
-	return float64(ge) / float64(n)
+// tailCount is how many of a reference channel's benign calibration leaves sit at or above cut c.
+func tailCount(xs []float64, c float64) int {
+	return len(xs) - sort.SearchFloat64s(xs, c)
 }
 
-// cutFor returns the smallest cut on a 0.001 grid that leaves at most floor(target·n) benign calibration leaves at
-// or above it: the most sensitive cut whose benign false-alter rate still matches the reference's.
-func cutFor(xs []float64, target float64) float64 {
-	n := len(xs)
-	if n == 0 || target >= 1 {
+// allowedFor scales the reference's tail count to this model's calibration set. It rounds up, so the calibrated
+// channel is never stricter than the reference on the evidence: matching the rate to within one leaf, never below it.
+func allowedFor(refCount, refN, n int) int {
+	if refN <= 0 || refCount <= 0 {
 		return 0
 	}
-	allowed := int(math.Floor(target * float64(n)))
-	if allowed >= n {
+	allowed := int(math.Ceil(float64(refCount) * float64(n) / float64(refN)))
+	if allowed < 1 {
+		allowed = 1
+	}
+	return allowed
+}
+
+// cutFor returns the smallest cut on a 0.001 grid that leaves at most allowed benign calibration leaves at or above
+// it: the most sensitive cut whose benign false-alter rate still matches the reference's.
+func cutFor(xs []float64, allowed int) float64 {
+	n := len(xs)
+	if n == 0 || allowed >= n {
 		return 0
 	}
 	// The cut must sit strictly above the (allowed+1)-th largest benign score: xs is ascending, so that score is

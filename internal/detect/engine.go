@@ -32,6 +32,10 @@ type Embedder interface {
 	Embed(texts []string) [][]float32
 }
 
+// SetResponseHook installs a callback that receives every response-phase detection result. It is for diagnostics
+// (cmd/zt-casediag) and does not change any decision; pass nil to remove it. Not safe to call while a scan runs.
+func (e *Engine) SetResponseHook(fn func(ResponseResult)) { e.respHook = fn }
+
 // Engine holds compiled detectors. Safe for concurrent use.
 type Engine struct {
 	dlp        *dlp.Scanner
@@ -45,6 +49,9 @@ type Engine struct {
 	clfBudget  time.Duration
 	enabledSet map[string]bool // nil means all enabled
 	disabled   bool            // true when Detectors is ["none"]
+	// respHook, when set, receives every response-phase detection result. It exists for cmd/zt-casediag, which
+	// needs the per-leaf evidence a flipped case turned on; it never changes a decision.
+	respHook func(ResponseResult)
 }
 
 // Options configure an Engine.

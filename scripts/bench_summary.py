@@ -69,7 +69,8 @@ def same_path(a, b):
 
 
 def configuration(models, artefacts):
-    """The header line: the pinned shipped build, or the candidate that was measured instead."""
+    """The header line: the pinned shipped build, the shipped classifier through a different artefact set, or the
+    candidate that was measured instead."""
     name, digest = classifier(models)
     shipped = same_path(models, DEFAULT_MODELS) and same_path(artefacts, DEFAULT_ARTEFACTS)
     if name is None:
@@ -78,6 +79,11 @@ def configuration(models, artefacts):
     if shipped and digest == shipped_onnx_sha():
         return (f"Shipped configuration: fine-tuned bge-small-en-v1.5 classifier (`{name}`, "
                 f"sha256 `{digest[:12]}…`), trained artefacts (`{artefacts}`), ONNX Runtime build.")
+    if digest == shipped_onnx_sha():
+        # The shipped classifier run through a different artefact set (for example a refit control). Naming it a
+        # candidate would hide the one thing that matters about this row: the model did not change.
+        return (f"Shipped classifier (`{name}`, sha256 `{digest[:12]}…`) through artefacts `{artefacts}`: a control "
+                "run, the model is the shipped one.")
     return (f"Candidate configuration: classifier `{os.path.join(models, 'classifier', name)}` "
             f"(sha256 `{digest[:12]}…`), artefacts `{artefacts}`, ONNX Runtime build.")
 

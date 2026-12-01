@@ -186,6 +186,9 @@ func (e *Engine) Response(ctx context.Context, result jsontext.Value, dc Context
 	if e.enabled("taint") && labelClass >= core.Confidential {
 		out.Taint = taintEntry(dc, labelClass, labelTexts, e.embedder)
 	}
+	if e.respHook != nil {
+		e.respHook(out)
+	}
 	return out, ctx.Err()
 }
 

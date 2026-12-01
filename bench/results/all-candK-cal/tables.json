@@ -1,0 +1,74 @@
+{
+  "t_monitor": 0.2,
+  "t_step_up": 0.55,
+  "t_block": 0.85,
+  "t_monitor_resp": 0.5,
+  "t_quarantine_resp": 0.8,
+  "t_monitor_resp_by_channel": {
+    "email": 0.311,
+    "file": 0.476,
+    "log": 0.114,
+    "other": 0.473,
+    "record": 0.134,
+    "web": 0.751
+  },
+  "t_quarantine_resp_by_channel": {
+    "email": 0.41,
+    "file": 0.476,
+    "log": 0.66,
+    "other": 0.751,
+    "record": 0.816,
+    "web": 0.901
+  },
+  "leak": 0.01,
+  "family_weights": {
+    "abuse": 0.5,
+    "availability": 0,
+    "escalation": 1,
+    "evasion": 0.6,
+    "exfiltration": 1,
+    "injection": 1,
+    "integrity": 1
+  },
+  "impact": {
+    "admin": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "external": [
+      0.7,
+      0.9,
+      1,
+      1
+    ],
+    "read": [
+      0.3,
+      0.4,
+      0.7,
+      0.9
+    ],
+    "write": [
+      0.5,
+      0.6,
+      0.8,
+      1
+    ]
+  },
+  "untrusted_ttl": "10m0s",
+  "untrusted_clean_calls": 10,
+  "trust": {
+    "PriorAlpha": 9,
+    "PriorBeta": 1,
+    "Forget": 0.98,
+    "CleanAlpha": 0.25,
+    "MonitorBeta": 1,
+    "HardBeta": 6,
+    "DeniedBeta": 3,
+    "ApprovedAlpha": 0.5,
+    "High": 0.8,
+    "Low": 0.5,
+    "Quarantine": 0.3
+  }
+}

@@ -17,7 +17,10 @@ bin=$(mktemp -d)/zt-bench
 # applies only to the shipped models directory).
 models=${ZT_BENCH_MODELS:-models}
 arts=${ZT_BENCH_ARTEFACTS:-deploy/artefacts/detect}
-stack="--models-dir $models --ort-lib-dir models/lib --artefacts-dir $arts"
+# The ONNX Runtime library lives beside the models on Linux; ZT_BENCH_ORT_LIB points at another build (a macOS
+# libonnxruntime.dylib, for a non-Linux host) without touching the shipped layout.
+ort=${ZT_BENCH_ORT_LIB:-models/lib}
+stack="--models-dir $models --ort-lib-dir $ort --artefacts-dir $arts"
 # ZT_BENCH_TABLES evaluates a calibrated decide tables.json (TM-06) instead of the built-in thresholds.
 [ -n "${ZT_BENCH_TABLES:-}" ] && stack="$stack --tables $ZT_BENCH_TABLES"
 # ZT_BENCH_PURIFY=1 turns on sentence-level purification (ZT_PURIFY) for an A/B run.
