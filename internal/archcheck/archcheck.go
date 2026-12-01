@@ -57,9 +57,11 @@ func isPure(l *layer) bool { return l.stdlibOnly }
 // testOnlyDirs hold test code that production must never depend on.
 func testOnlyDirs() []string { return []string{"sim", "bench"} }
 
-// mayUseTestCode are the packages allowed to import sim/ and bench/.
+// mayUseTestCode are the packages allowed to import sim/ and bench/. cmd/zt-bench and cmd/zt-casediag are
+// measurement binaries: they drive the simulated upstream and read the report suites, and neither is shipped or
+// mounted in the broker image.
 func mayUseTestCode() []string {
-	return []string{"sim", "bench", "cmd/zt-bench", "cmd/zt-train", "cmd/acmesim", "cmd/acmesim-issuer", "cmd/acmesim-approver"}
+	return []string{"sim", "bench", "cmd/zt-bench", "cmd/zt-train", "cmd/zt-casediag", "cmd/acmesim", "cmd/acmesim-issuer", "cmd/acmesim-approver"}
 }
 
 // Check applies the rules to the non-test imports of the packages of module.

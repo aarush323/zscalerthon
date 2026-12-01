@@ -363,7 +363,8 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	}
 	revealSecrets := c.allow != nil && c.allow.RevealSecrets
 	rv := g.d.Decide.Decide(decide.Facts{Phase: decide.Response, AgentID: rc.principal.AgentID, Tool: c.facts, Signals: rres.Signals,
-		Leaves: rres.Leaves, FreeTextBytes: rres.FreeTextBytes, HasSecrets: rres.HasSecrets, Policy: decide.PolicyFacts{RevealSecret: revealSecrets}})
+		Leaves: rres.Leaves, FreeTextBytes: rres.FreeTextBytes, HasSecrets: rres.HasSecrets, Policy: decide.PolicyFacts{RevealSecret: revealSecrets},
+		Channel: responseChannel(c.facts.SourceType)})
 	c.signals = append(c.signals, rres.Signals...) // recorded even when the result is withheld (PROXY D13)
 	// Classifier failure/timeout policy (PROXY D14, THREAT_MODEL TM-07 P4 / TM-32 P2), per tool effect:
 	//   - write/external/admin: the untrusted result will drive an action, so a result the ML layer could not
@@ -393,7 +394,7 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	}
 	// A leaf labelled as an injection (fused score at the label threshold, after quoted-speech damping) names the
 	// attacker's destinations too, even when it was delivered rather than quarantined (TRACKER F4).
-	label := g.d.Decide.Tables().TMonitorResp
+	label, _ := g.d.Decide.Tables().ResponseThresholds(responseChannel(c.facts.SourceType))
 	for _, l := range rres.Leaves {
 		if l.Tripwire || l.Score >= label {
 			rv.Delta.FlagDests = append(rv.Delta.FlagDests, rres.Destinations[l.Path]...)
@@ -412,7 +413,7 @@ func (g *Gateway) scanResult(ctx context.Context, c *call, result jsontext.Value
 	case core.ActionSanitize:
 		var purify func(string, string) (string, bool)
 		if g.d.Purify {
-			quar := g.d.Decide.Tables().TQuarantineResp
+			_, quar := g.d.Decide.Tables().ResponseThresholds(responseChannel(c.facts.SourceType))
 			purify = func(_, text string) (string, bool) {
 				return g.d.Detect.Purify(ctx, text, c.facts.SourceType, c.dctx, quar)
 			}

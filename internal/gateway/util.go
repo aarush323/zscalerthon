@@ -154,6 +154,14 @@ func (g *Gateway) forward(ctx context.Context, rc *reqCtx, m *jsonrpc.Message, o
 	return resp, nil
 }
 
+// responseChannel is the channel the response thresholds are looked up by: the tool's source_type, or "other".
+func responseChannel(src core.Channel) core.Channel {
+	if src == "" {
+		return core.ChannelOther
+	}
+	return src
+}
+
 // refusal builds the PROXY D9 tools/call refusal: an isError result the model can read and a program can parse.
 func refusal(era core.Era, v core.Verdict, decisionID string) jsontext.Value {
 	body := marshal(map[string]string{

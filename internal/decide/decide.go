@@ -50,6 +50,9 @@ type Facts struct {
 	Leaves        []LeafScore
 	FreeTextBytes int
 	HasSecrets    bool
+	// Channel is the tool's source_type (DETECT §3), which selects the per-channel response thresholds (TM-06).
+	// Empty means ChannelOther.
+	Channel core.Channel
 }
 
 // Engine decides with fixed tables.
@@ -276,12 +279,13 @@ func (e *Engine) response(f Facts) core.Verdict {
 	}
 	quarBytes, tripLeaves := 0, 0
 	maxScore := 0.0
+	labelT, quarT := e.t.ResponseThresholds(f.Channel)
 	for _, l := range f.Leaves {
 		maxScore = max(maxScore, l.Score)
 		if l.Tripwire {
 			tripLeaves++
 		}
-		if l.Tripwire || l.Score >= e.t.TQuarantineResp {
+		if l.Tripwire || l.Score >= quarT {
 			v.QuarantinePaths = append(v.QuarantinePaths, l.Path)
 			quarBytes += l.Bytes
 		}
@@ -292,7 +296,7 @@ func (e *Engine) response(f Facts) core.Verdict {
 		v.Outcome, v.Action, v.QuarantinePaths = core.Block, core.ActionWithhold, nil
 	case len(v.QuarantinePaths) > 0:
 		v.Outcome, v.Action = core.AllowWithMonitoring, core.ActionSanitize
-	case maxScore >= e.t.TMonitorResp:
+	case maxScore >= labelT:
 		v.Outcome, v.Action = core.AllowWithMonitoring, core.ActionPassLabel
 	}
 	if f.HasSecrets && !f.Policy.RevealSecret && v.Action != core.ActionWithhold {
@@ -300,14 +304,14 @@ func (e *Engine) response(f Facts) core.Verdict {
 		v.Action = core.ActionSanitize
 		v.Outcome = core.Stricter(v.Outcome, core.AllowWithMonitoring)
 	}
-	if v.Outcome >= core.AllowWithMonitoring && maxScore >= e.t.TMonitorResp {
+	if v.Outcome >= core.AllowWithMonitoring && maxScore >= labelT {
 		v.Delta.MarkUntrusted = true
 	}
 	if f.Tool.TrustSource == core.Untrusted {
 		v.Delta.MarkUntrusted = true
 	}
 	for _, s := range f.Signals {
-		if s.Family == core.FamilyInjection && float64(s.Score) >= e.t.TMonitorResp {
+		if s.Family == core.FamilyInjection && float64(s.Score) >= labelT {
 			v.Contributions = append(v.Contributions, core.Contribution{Signal: s.ID, Share: float64(s.Score), Where: s.Where})
 		}
 	}
