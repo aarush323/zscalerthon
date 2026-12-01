@@ -230,3 +230,69 @@ func TestCLIInspectAndExport(t *testing.T) {
 		t.Fatalf("expected 1 OCSF finding line, got %d", got)
 	}
 }
+
+func TestCLICheckSandboxAutoDetectAndTamper(t *testing.T) {
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "audit.jsonl")
+
+	w, err := audit.NewSandboxWriter(logPath, nil)
+	if err != nil {
+		t.Fatalf("NewSandboxWriter: %v", err)
+	}
+	decisions := []string{"ALLOW", "MONITOR", "STEP_UP", "BLOCK"}
+	for i := 0; i < 5; i++ {
+		if _, err := w.Write(audit.SandboxRecord{
+			RunID:    "run-cli",
+			Agent:    "agent-1",
+			Tool:     "fs.read",
+			Decision: decisions[i%len(decisions)],
+			Reason:   "cli sandbox test",
+		}); err != nil {
+			t.Fatalf("Write(%d): %v", i, err)
+		}
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Auto-detect sandbox format and auto-discover <log>.pub without --pubkey or --format.
+	var out, errBuf bytes.Buffer
+	code := run([]string{"check", "--log", logPath}, &out, &errBuf)
+	if code != exitOK {
+		t.Fatalf("expected exit 0, got %d (stdout=%s stderr=%s)", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "OK: 5 sandbox records verified (seq 0..4)") {
+		t.Fatalf("unexpected human output: %s", out.String())
+	}
+
+	// Explicit --format sandbox --json.
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"check", "--log", logPath, "--format", "sandbox", "--json"}, &out, &errBuf)
+	if code != exitOK {
+		t.Fatalf("expected exit 0, got %d (stderr=%s)", code, errBuf.String())
+	}
+	var rep sandboxVerifyOutput
+	if err := json.Unmarshal(out.Bytes(), &rep); err != nil {
+		t.Fatalf("invalid JSON output: %v", err)
+	}
+	if rep.Status != "OK" || rep.RecordsChecked != 5 || rep.Format != "sandbox" {
+		t.Fatalf("unexpected JSON report: %+v", rep)
+	}
+
+	// Truncate last line -> must exit 1 (detected via <log>.ckpt).
+	raw, _ := os.ReadFile(logPath)
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if err := os.WriteFile(logPath, []byte(strings.Join(lines[:len(lines)-1], "\n")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	errBuf.Reset()
+	code = run([]string{"check", "--log", logPath}, &out, &errBuf)
+	if code != exitTamperDetected {
+		t.Fatalf("expected exit 1 on truncated sandbox log, got %d (stdout=%s stderr=%s)", code, out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "TAMPER DETECTED") {
+		t.Fatalf("unexpected tamper output: %s", out.String())
+	}
+}

@@ -124,6 +124,9 @@ func (s *Snapshot) Evaluate(req EvalRequest) EvalResult {
 	tool, toolOK := s.Tools[req.ToolName]
 	if toolOK {
 		resolved, exact := s.ResolveClassification(tool, req.Args)
+		if req.OverrideClass != nil {
+			resolved, exact = *req.OverrideClass, true
+		}
 		base.ResolvedClass = resolved
 		base.ClassExact = exact
 		base.FailMode = s.FailModeFor(tool, resolved)

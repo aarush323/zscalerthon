@@ -24,8 +24,12 @@ COPY --from=build /out/broker /usr/local/bin/broker
 COPY --from=build /out/zt-verify /usr/local/bin/zt-verify
 COPY --from=build /out/zt-policy /usr/local/bin/zt-policy
 COPY policy/acme.yaml /etc/zt/policy/acme.yaml
+COPY policy/sentinel.yaml /etc/zt/policy/sentinel.yaml
 COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
 COPY deploy/artefacts/detect/ /opt/zt/artefacts/detect/
+ENV ZT_MODELS_DIR=/opt/zt/models \
+    ZT_ORT_LIB_DIR=/usr/lib \
+    ZT_ARTEFACTS_DIR=/opt/zt/artefacts/detect
 USER 65532:65532
-EXPOSE 8080 9090
+EXPOSE 8200 8080 9090
 ENTRYPOINT ["/usr/local/bin/broker"]

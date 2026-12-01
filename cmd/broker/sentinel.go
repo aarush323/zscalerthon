@@ -1,0 +1,173 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/aarush323/zscalerthon/internal/analysis"
+	"github.com/aarush323/zscalerthon/internal/audit"
+	"github.com/aarush323/zscalerthon/internal/decide"
+	"github.com/aarush323/zscalerthon/internal/detect"
+	"github.com/aarush323/zscalerthon/internal/policy"
+	"github.com/aarush323/zscalerthon/internal/sandbox"
+	"github.com/aarush323/zscalerthon/internal/session"
+)
+
+func isSentinelMode() bool {
+	return os.Getenv("SENTINEL_CATALOG_DIR") != "" || os.Getenv("SENTINEL_BROKER_TOKEN") != ""
+}
+
+func runSentinel() error {
+	log := newLogger(envOr("ZT_LOG_LEVEL", "info"))
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	defer stop()
+
+	catDir := os.Getenv("SENTINEL_CATALOG_DIR")
+	cat, err := sandbox.NewCatalog(catDir)
+	if err != nil {
+		return fmt.Errorf("sentinel catalog: %w", err)
+	}
+
+	policyPath := firstExisting(
+		os.Getenv("SENTINEL_POLICY_PATH"),
+		os.Getenv("ZT_POLICY_PATH"),
+		"/etc/zt/policy/sentinel.yaml",
+		"policy/sentinel.yaml",
+	)
+	if policyPath == "" {
+		return errors.New("sentinel policy: could not locate sentinel.yaml")
+	}
+	store, _, err := policy.NewStore(policy.StoreConfig{
+		Path:          policyPath,
+		PollInterval:  2 * time.Second,
+		AllowUnsigned: true,
+	})
+	if err != nil {
+		return fmt.Errorf("sentinel policy: %w", err)
+	}
+
+	auditPath := envOr("SENTINEL_AUDIT_PATH", envOr("ZT_AUDIT_PATH", "/tmp/sentinel-audit.jsonl"))
+	auditor, err := audit.NewSandboxWriter(auditPath, nil)
+	if err != nil {
+		return fmt.Errorf("sentinel audit: %w", err)
+	}
+	defer func() { _ = auditor.Close() }()
+
+	// Load ML stack if models/artefacts exist; fall back cleanly to deterministic+embedding in lightweight dev runs.
+	modelsDir := firstExisting(os.Getenv("ZT_MODELS_DIR"), "/opt/zt/models")
+	artDir := firstExisting(os.Getenv("ZT_ARTEFACTS_DIR"), "/opt/zt/artefacts/detect", "deploy/artefacts/detect")
+	ortDir := firstExisting(os.Getenv("ZT_ORT_LIB_DIR"), "/usr/lib")
+	tablesPath := os.Getenv("ZT_DECIDE_TABLES_PATH")
+	var detEng *detect.Engine
+	tables := decide.DefaultTables()
+	if modelsDir != "" {
+		stack, berr := analysis.Build(analysis.Config{
+			Detectors:    splitCSV(envOr("ZT_DETECTORS", "all")),
+			ModelsDir:    modelsDir,
+			ORTLibDir:    ortDir,
+			ArtefactsDir: artDir,
+			TablesPath:   tablesPath,
+		}, log)
+		if berr != nil {
+			log.Warn("sentinel: full ML build unavailable, using deterministic detectors", "err", berr.Error())
+		} else {
+			defer stack.Close()
+			detEng, tables = stack.Detect, stack.Tables
+			if err := detEng.Warm(ctx); err != nil {
+				log.Warn("sentinel: detector warmup failed", "err", err.Error())
+			}
+		}
+	}
+	if detEng == nil {
+		detEng, err = detect.New(detect.Options{Detectors: splitCSV(envOr("ZT_DETECTORS", "all"))})
+		if err != nil {
+			return fmt.Errorf("sentinel detect: %w", err)
+		}
+	}
+	decEng := decide.New(tables)
+	snap := store.Current()
+	sessions := session.New(session.Params{
+		TaintTTL:            snap.Global.TaintTTL,
+		UntrustedTTL:        tables.UntrustedTTL.Duration,
+		UntrustedCleanCalls: tables.UntrustedCleanCalls,
+		PriorAlpha:          tables.Trust.PriorAlpha,
+		PriorBeta:           tables.Trust.PriorBeta,
+		Forget:              tables.Trust.Forget,
+	}, time.Now)
+	upstreamURL := envOr("SENTINEL_UPSTREAM_URL", "http://127.0.0.1:8100/mcp")
+	approverURL := envOr("SENTINEL_APPROVER_URL", "http://127.0.0.1:8102/approve")
+	brokerToken := os.Getenv("SENTINEL_BROKER_TOKEN")
+
+	b := sandbox.NewBroker(sandbox.BrokerConfig{
+		Catalog:     cat,
+		Policy:      store,
+		Detect:      detEng,
+		Decide:      decEng,
+		Sessions:    sessions,
+		Audit:       auditor,
+		UpstreamURL: upstreamURL,
+		BrokerToken: brokerToken,
+		ApproverURL: approverURL,
+		CallTimeout: 28 * time.Second,
+		Logger:      log,
+	})
+	if err := b.InitUpstream(ctx, 60*time.Second); err != nil {
+		return err
+	}
+
+	host := envOr("SENTINEL_BROKER_HOST", "0.0.0.0")
+	port := envOr("SENTINEL_BROKER_PORT", "8200")
+	addr := host + ":" + port
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           b,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	go func() {
+		<-ctx.Done()
+		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(sctx)
+	}()
+	log.Info("sentinel broker listening", "addr", addr, "upstream", upstreamURL, "audit", auditPath, "policy", policyPath)
+	if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
+
+func envOr(k, def string) string {
+	if v := strings.TrimSpace(os.Getenv(k)); v != "" {
+		return v
+	}
+	return def
+}
+
+func firstExisting(paths ...string) string {
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if _, err := os.Stat(p); err == nil { // #nosec G703 -- operator startup config path
+			return p
+		}
+	}
+	return ""
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}

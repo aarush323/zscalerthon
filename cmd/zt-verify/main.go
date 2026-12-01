@@ -4,6 +4,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -46,7 +47,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "Usage:")
-	fmt.Fprintln(w, "  zt-verify check   --log <file> | --log-dir <dir> --pubkey <keyring> [--checkpoints <dir>] [--witness-pubkey <file>] [--anchor <file-or-dir>] [--allow-partial-tail] [--fail-fast] [--json]")
+	fmt.Fprintln(w, "  zt-verify check   --log <file> | --log-dir <dir> [--pubkey <keyring>] [--format auto|native|sandbox] [--checkpoints <dir>] [--witness-pubkey <file>] [--anchor <file-or-dir>] [--allow-partial-tail] [--fail-fast] [--json]")
 	fmt.Fprintln(w, "  zt-verify inspect --log <file> --seq <N> [--json]")
 	fmt.Fprintln(w, "  zt-verify export  --log <file> | --log-dir <dir> --pubkey <keyring> --format ocsf|ocsf-findings [--checkpoints <dir>] [--witness-pubkey <file>] [--anchor <file-or-dir>]")
 }
@@ -56,10 +57,12 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 
 	var opts audit.VerifyOptions
+	var format string
 	var jsonOut bool
 	fs.StringVar(&opts.LogPath, "log", "", "path to audit.jsonl file")
 	fs.StringVar(&opts.LogDir, "log-dir", "", "path to directory of rotated audit segments")
-	fs.StringVar(&opts.PubkeyPath, "pubkey", "", "path to broker Ed25519 public keyring")
+	fs.StringVar(&opts.PubkeyPath, "pubkey", "", "path to broker Ed25519 public keyring (auto-discovers <log>.pub for sandbox logs)")
+	fs.StringVar(&format, "format", "auto", "log format: auto | native | sandbox")
 	fs.StringVar(&opts.CheckpointDir, "checkpoints", "", "path to checkpoints directory (default: <dir-of-log>/checkpoints)")
 	fs.StringVar(&opts.WitnessPubkeyPath, "witness-pubkey", "", "path to witness Ed25519 public keyring")
 	fs.StringVar(&opts.AnchorPath, "anchor", "", "path to external anchor dir or witness state file")
@@ -69,6 +72,19 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 
 	if err := fs.Parse(args); err != nil {
 		return exitUsageOrIO
+	}
+
+	switch format {
+	case "auto", "native", "sandbox":
+	default:
+		fmt.Fprintf(stderr, "error: invalid --format %q (must be auto, native, or sandbox)\n", format)
+		return exitUsageOrIO
+	}
+
+	useSandbox := format == "sandbox" ||
+		(format == "auto" && opts.LogPath != "" && opts.LogDir == "" && audit.IsSandboxLog(opts.LogPath))
+	if useSandbox {
+		return runCheckSandbox(opts.LogPath, opts.PubkeyPath, jsonOut, stdout, stderr)
 	}
 
 	report, err := audit.Verify(opts)
@@ -91,6 +107,62 @@ func runCheck(args []string, stdout, stderr io.Writer) int {
 
 	if report.ExitCode != 0 {
 		return exitTamperDetected
+	}
+	return exitOK
+}
+
+type sandboxVerifyOutput struct {
+	Status         string `json:"status"`
+	Format         string `json:"format"`
+	ExitCode       int    `json:"exit_code"`
+	RecordsChecked int    `json:"records_checked"`
+	Error          string `json:"error,omitempty"`
+}
+
+func runCheckSandbox(logPath, pubkeyPath string, jsonOut bool, stdout, stderr io.Writer) int {
+	if logPath == "" {
+		fmt.Fprintln(stderr, "error: --log is required for sandbox verification")
+		return exitUsageOrIO
+	}
+	if _, err := os.Stat(logPath); errors.Is(err, os.ErrNotExist) {
+		fmt.Fprintf(stderr, "error: %v\n", err)
+		return exitUsageOrIO
+	}
+
+	count, err := audit.VerifySandbox(logPath, pubkeyPath)
+	if err != nil {
+		if jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetEscapeHTML(false)
+			enc.SetIndent("", "  ")
+			_ = enc.Encode(sandboxVerifyOutput{
+				Status:         "TAMPER_DETECTED",
+				Format:         "sandbox",
+				ExitCode:       exitTamperDetected,
+				RecordsChecked: count,
+				Error:          err.Error(),
+			})
+		} else {
+			fmt.Fprintf(stdout, "TAMPER DETECTED: %v\n", err)
+		}
+		return exitTamperDetected
+	}
+
+	if jsonOut {
+		enc := json.NewEncoder(stdout)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(sandboxVerifyOutput{
+			Status:         "OK",
+			Format:         "sandbox",
+			ExitCode:       exitOK,
+			RecordsChecked: count,
+		}); err != nil {
+			fmt.Fprintf(stderr, "error encoding JSON report: %v\n", err)
+			return exitUsageOrIO
+		}
+	} else {
+		fmt.Fprintf(stdout, "OK: %d sandbox records verified (seq 0..%d)\n", count, count-1)
 	}
 	return exitOK
 }

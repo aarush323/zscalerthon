@@ -40,6 +40,9 @@ func main() {
 }
 
 func run() error {
+	if isSentinelMode() {
+		return runSentinel()
+	}
 	cfg, err := config.FromEnv()
 	if err != nil {
 		return err

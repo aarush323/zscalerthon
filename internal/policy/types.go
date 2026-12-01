@@ -538,6 +538,7 @@ type EvalRequest struct {
 	HasBoundApproval     bool           // true iff Stage 9 approver approved these exact args
 	UntrustedContentSeen bool           // from SessionView
 	DestinationExternal  bool           // pre-checked against Org.InternalDomains
+	OverrideClass        *core.Class    // optional dynamic classification from live external catalog (e.g. resources.yaml)
 	Now                  time.Time      // injected clock; evaluator never calls time.Now()
 }
 
