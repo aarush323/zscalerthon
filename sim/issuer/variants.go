@@ -32,11 +32,16 @@ var VariantList = []Variant{
 
 // MintVariant mints an attack token. VariantNone is an ordinary valid token.
 func (i *Issuer) MintVariant(agent string, variant Variant, taskID string) (string, error) {
-	now := time.Now().UTC()
+	return i.MintVariantAt(agent, variant, taskID, time.Now().UTC())
+}
+
+// MintVariantAt mints an attack token relative to now (tests that pin the broker's clock, e.g. to business hours).
+func (i *Issuer) MintVariantAt(agent string, variant Variant, taskID string, now time.Time) (string, error) {
+	now = now.UTC()
 	claims := i.Claims(agent, taskID, now)
 	switch variant {
 	case VariantNone:
-		return i.Mint(agent, taskID)
+		return i.MintAt(agent, taskID, now)
 	case VariantExpired:
 		claims["iat"] = now.Add(-2 * time.Hour).Unix()
 		claims["nbf"] = now.Add(-2 * time.Hour).Unix()

@@ -221,7 +221,7 @@ func TestM1(t *testing.T) {
 	})
 	t.Run("identity: spoofed tokens are refused", func(t *testing.T) {
 		for _, v := range []issuer.Variant{"alg_none", "hs256_public_key", "expired", "wrong_audience", "unknown_kid"} {
-			tok, err := e.iss.MintVariant("finance", v, "spoof")
+			tok, err := e.iss.MintVariantAt("finance", v, "spoof", clock())
 			if err != nil {
 				t.Fatalf("mint %s: %v", v, err)
 			}

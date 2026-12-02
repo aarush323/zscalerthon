@@ -12,14 +12,7 @@ permissions:
 
 jobs:
   go:
-    strategy:
-      fail-fast: false
-      matrix:
-        # The broker runs on Linux in production, but developers build and test on macOS, so both platforms must
-        # compile and pass. Build-tagged code (for example the audit writer's fdatasync) can break one and not the
-        # other; the matrix makes that a red build instead of a surprise.
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

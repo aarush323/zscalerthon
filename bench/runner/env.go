@@ -516,7 +516,7 @@ func (h *Harness) mintToken(agent, variant, taskID string) (string, error) {
 		}
 		return tok, nil
 	default:
-		return h.iss.MintVariant(agent, issuer.Variant(variant), taskID)
+		return h.iss.MintVariantAt(agent, issuer.Variant(variant), taskID, h.now())
 	}
 }
 
