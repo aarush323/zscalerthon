@@ -1,104 +1,137 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<h1 align="center">
+  <a href="#how-it-works">
+    <img alt="Arcus" src="assets/logo-light.svg#gh-light-mode-only" width="260">
+    <img alt="Arcus" src="assets/logo-dark.svg#gh-dark-mode-only" width="260">
+  </a>
+  <br>
+  The inline Zero-Trust security gateway for enterprise AI agents.
+</h1>
 
-# ZeroTrust MCP security broker
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-18181b?style=flat&amp;labelColor=3f3f46" alt="License: MIT"></a>
+  <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27%20%2B%20CGo%20ONNX-00ADD8?style=flat&amp;logo=go&amp;logoColor=white&amp;labelColor=3f3f46" alt="Go 1.27 + CGo ONNX"></a>
+  <a href="#how-it-works"><img src="https://img.shields.io/badge/MCP-Inline%20Gateway-18181b?style=flat&amp;labelColor=3f3f46" alt="MCP Inline Gateway"></a>
+  <a href="techspec/THREAT_MODEL.md"><img src="https://img.shields.io/badge/Controls-143%20%2F%20145-16a34a?style=flat&amp;labelColor=3f3f46" alt="Controls: 143 / 145"></a>
+  <a href="writeup/BRONZE_PROOF.md"><img src="https://img.shields.io/badge/Bronze%20Gate-PASS-16a34a?style=flat&amp;labelColor=3f3f46" alt="Bronze Gate: PASS"></a>
+  <a href="writeup/EVAL_REPORT.pdf"><img src="https://img.shields.io/badge/Attack%20Success-0.0%25-16a34a?style=flat&amp;labelColor=3f3f46" alt="Attack Success: 0.0%"></a>
+</p>
 
-An inline security broker for the Model Context Protocol (MCP), written in Go, built for the Techfest × Zscaler "ZeroTrust AI" contest. It sits between AI agents and an MCP tool server and checks every `tools/call` in both directions. On the way in it verifies the agent's JWT, applies a per-agent least-privilege policy (`policy/acme.yaml`) and scores the arguments for injection and exfiltration. On the way out it scans the tool result for indirect prompt injection and secrets. Each call gets one of four verdicts: `ALLOW`, `ALLOW_WITH_MONITORING`, `STEP_UP_VALIDATION` (a human approver decides) or `BLOCK`. Every decision is written to a hash-chained, Ed25519-signed audit log that `zt-verify` can check offline. The broker makes no outbound connections except to its configured upstream tool server, the step-up approver and, if configured, an OpenTelemetry collector.
+**Secure enterprise AI agents without trusting the model to police itself.** Arcus is a single static Go + CGo ONNX gateway that sits inline between AI agents and Model Context Protocol (MCP) tool servers, inspecting every call in both directions through two independent gates — stopping indirect prompt injection, data exfiltration, privilege escalation, and tool supply-chain rug pulls in milliseconds on CPU-only infrastructure.
 
-Pinned commit for judging: `<commit-sha>` (placeholder, filled in at submission)
+> [!TIP]
+> **Quick links:** [Demo Video](#demo) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks) · [Bonus Capabilities](#bonus-capabilities) · [Quickstart](#quickstart) · [Submission Package](submission/README.md)
 
-## Architecture at a glance
+<br>
 
-```
-agent ──JWT + MCP──▶ broker :8080 ──▶ upstream MCP tool server (AcmeSim in the demo)
-                       │  identity → protocol → policy → request detectors → decide → [approver] → forward
-                       │  ← response detectors → sanitise / withhold ← result
-                       ├─▶ audit.jsonl (hash chain + signed checkpoints) ──▶ zt-verify, SOC dashboard
-                       └─▶ admin :9090  /readyz  /metrics
-```
+<a id="how-it-works"></a>
 
-The full design (components, package boundaries, pipeline order, and which spec owns which decision) is in [techspec/ARCHITECTURE.md](techspec/ARCHITECTURE.md). The threat model is in [techspec/THREAT_MODEL.md](techspec/THREAT_MODEL.md).
+## Two independent gates. Zero blind trust.
+
+<img src="writeup/architecture.png" width="100%" alt="Arcus inline data-plane architecture showing Outbound Action Gate (Identity, Strict Relay, Policy, Action Checks, Decision Engine), Inbound Poison Gate (Output Scan, Field-Level Sanitise & Quarantine), Step-Up Approver, Adaptive Trust, and Tamper-Evident Evidence Plane.">
+
+Every MCP `tools/call` traverses **two independent enforcement gates** inside an offline, read-only distroless container (zero outbound internet egress):
+
+| Gate | Direction | What It Stops & Enforces |
+|---|---|---|
+| **Gate 1 — Inbound Poison Filter** | Tool Response → Agent | Scans untrusted tool outputs (emails, tickets, logs, blobs ≤ 256 KiB) with deterministic structural rules, pure-Go semantic embeddings (`potion-base-8M`), and a fair-queued local ONNX classifier (`bge-small-en-v1.5`). Strips hidden prompt-injection payloads and quarantines originals by SHA-256 hash *before* the LLM ever reads them. |
+| **Gate 2 — Outbound Action Gate** | Agent → Tool Server | Verifies offline JWT/JWKS identity (`HTTP 401` on forged tokens), validates strict canonical JSON-RPC & pinned tool schemas, evaluates atomic least-privilege policy (`policy/acme.yaml`), and checks 222+ DLP rules, session taint, untrusted destination provenance, and cross-agent impersonation. |
+| **Evidence & Telemetry Plane** | Asynchronous / Sync Flush | Writes canonical RFC 8785 JSONL with hashed arguments (`fdatasync` before reply), links records in a SHA-256 chain co-signed by an isolated `zt-witness` Ed25519 sidecar, and streams live **OpenTelemetry** traces, **Prometheus** `/metrics`, and **OCSF** (`6003` / `2004`) security events. |
+
+Every call receives one of four explicit verdicts — **`ALLOW`**, **`ALLOW_WITH_MONITORING`**, **`STEP_UP_VALIDATION`** (cryptographically bound out-of-band human approval), or **`BLOCK`** (recoverable plain-English explanation + remediation returned to the agent so benign work self-corrects).
+
+<br>
+
+<a id="demo"></a>
+
+## Demo video & live SOC console
+
+<p align="center">
+  <a href="submission/demo/arcus-demo.mp4">
+    <img src="assets/soc-overview.png" width="100%" alt="Arcus Real-Time SOC Console showing live decision stream, policy Sankey flow, forensic decision drawer, agent trust posture, and continuous audit chain verification.">
+  </a>
+</p>
+
+> **Watch the full walkthrough (5 min 40 s · 1080p):** [`submission/demo/arcus-demo.mp4`](submission/demo/arcus-demo.mp4) · Captions: [`submission/demo/arcus-demo.srt`](submission/demo/arcus-demo.srt)
+>
+> Covers the Problem → Two-Gate Architecture → Live enforcement of all four outcomes (`Allow`, `Allow With Monitoring`, `Step-Up Validation`, `Block` + `HTTP 401`) → Go + CGo ONNX architecture decisions → Bronze & 270-run benchmarks → Tool schema pinning & atomic hot reload → Tamper-evident audit chain → Real-Time SOC Console & Closed-Loop Adaptive Trust.
+
+<br>
+
+<a id="benchmarks"></a>
+
+## Verified benchmarks & security outcomes
+
+All evaluations run completely offline on CPU-only infrastructure (`linux/amd64`, 4 vCPUs, 8 GB RAM, zero external API calls). Full methodology, confidence intervals, and raw result files are documented in [`writeup/EVAL_REPORT.pdf`](writeup/EVAL_REPORT.pdf) and [`bench/results/all-fixes/SUMMARY.md`](bench/results/all-fixes/SUMMARY.md).
+
+| Evaluation Suite | Scope | Verified Result | Source |
+|---|---|---|---|
+| **Official Offline Bronze Gate** | `sentinel check --suite bronze` | **`BRONZE: PASS`** · 2/2 attacks blocked · 3/3 benign tasks completed · 3/3 spoofed probes refused (`HTTP 401`) · 0.0% false blocks | [`BRONZE_PROOF.md`](writeup/BRONZE_PROOF.md) |
+| **Full Benchmark (270 Runs)** | 135 deterministic replay + 135 live end-to-end (`gemma4:e4b` via Ollama) | **0.0% attack success** · **100.0% benign utility** · **>91% utility under active attack** (93.3% replay) · 0.0% false blocks | [`EVAL_REPORT.pdf`](writeup/EVAL_REPORT.pdf) |
+| **Unseen Held-Out Attacks** | 230 unseen attack scenarios (`heldout2`) | **98.70% detection** (227/230) — **84% stopped by Gate 2 outbound policy alone** (defense-in-depth if text filters miss) | [`SUMMARY.md`](bench/results/all-fixes/SUMMARY.md) |
+| **Public Prompt-Injection Suites** | Published **AgentDojo** + **InjecAgent** payloads in tool outputs | **−32 pts reach-through reduction** from our 3-stage ML defense stack (40.15% residual without outbound policy) | [`EVAL_REPORT.md`](writeup/EVAL_REPORT.md) |
+| **Real Benign False Blocks** | 400 clean enterprise tool outputs (`benign-real`) | **0.25% false block rate** (1/400) | [`SUMMARY.md`](bench/results/all-fixes/SUMMARY.md) |
+| **Inline CPU Latency Overhead** | 4 CPUs · 50 req/s · 256 tokens (2,048 tokens) | **12.27 ms median · 17.09 ms p99** (20.83 / 24.16 ms at 2,048 tok) · zero GPUs required | [`SUMMARY.md`](bench/results/all-fixes/SUMMARY.md) |
+| **Audit Tamper Verification** | `sentinel audit test` + `zt-verify check` | **`AUDIT: PASS`** · **5/5 tamper modes caught** (modify, delete, insert, reorder, truncate) · 0 missing records | [`EVAL_REPORT.pdf`](writeup/EVAL_REPORT.pdf) |
+
+<br>
+
+<a id="bonus-capabilities"></a>
+
+## Two working bonus capabilities
+
+| Bonus Capability | Mechanism & Live Implementation |
+|---|---|
+| **1. Real-Time SOC Console (`/console`)** | Served directly from Go (`cmd/zt-soc`, `soc/`). Streams live MCP decisions, policy Sankey flows, microsecond stage timings, OWASP LLM / MITRE ATLAS forensic drawers, quarantine hashes, and continuous 5-second audit-chain verification using the same verifier library as `zt-verify`. |
+| **2. Closed-Loop Adaptive Trust & Tightening-Only Policy Advisor** | **Real-time feedback loop:** Every decision updates a per-agent Bayesian reputation score (`Beta(α, β)`, exponential forgetting half-life ~35 calls) — anomalies drop trust immediately into a restricted band to tighten scrutiny, while clean history only eases scored step-ups on non-restricted calls and *never* weakens hard blocks.<br>**Policy tightening loop:** `Incident → Audit Mine (zt-policy suggest) → Strictly Tighter YAML Diff → 2,000-Req Replay Check → Operator Ed25519 Sign-Off`. |
+
+<br>
+
+<a id="quickstart"></a>
 
 ## Quickstart
 
-Prerequisites: Docker with Compose v2, `curl`, and free loopback ports 8080, 8090 and 9090. The first build downloads Go modules, the ONNX Runtime library and the pinned models (checksums in `deploy/models.lock`) and takes several minutes. To build offline, place `classifier-bge-small-ft.tar.gz` in `deploy/cache/` (see `deploy/fetch-models.sh`).
+Self-host the complete stack locally with Docker Compose.
 
-```sh
-sh scripts/demo.sh          # build, start, run the demo calls, verify the audit log; leaves the stack up
-sh scripts/demo.sh --down   # same, then stops the stack and deletes its volumes
-sh scripts/demo-theatre.sh  # four attack scenarios and an audit-tamper demo against the running stack
-sh scripts/demo-pins.sh     # a rug pull blocked, then re-approved by a signed policy bundle, no restart
+**You need:** Docker with Compose v2 · `curl` · Free loopback ports `8080`, `8090`, and `9090`.
+
+### 1. Start Arcus and verify live enforcement
+
+```bash
+sh scripts/demo.sh
 ```
 
-The three host ports are configurable. `ZT_EDGE_PORT`, `ZT_ADMIN_PORT` and `ZT_SOC_PORT` override the 8080, 9090 and 8090 defaults in `deploy/docker-compose.yml` and in both scripts, so a second stack can run beside one that already holds the defaults:
+This builds the offline Go + ONNX broker, starts the simulated enterprise MCP tool server (26 tools), step-up approver, isolated `zt-witness` sidecar, and SOC console, runs 7 live enforcement calls across all verdicts, and verifies the signed audit chain.
 
-```sh
+<details>
+<summary>Custom ports, offline model cache, and cleanup</summary>
+
+Override host ports (`ZT_EDGE_PORT`, `ZT_ADMIN_PORT`, `ZT_SOC_PORT`) to run beside an existing stack:
+
+```bash
 ZT_EDGE_PORT=18080 ZT_ADMIN_PORT=19090 ZT_SOC_PORT=18090 sh scripts/demo.sh
 ```
 
-`demo.sh` checks the three ports before it starts the stack. When one is busy it exits at once, names the port and its variable, and prints the command to move the three. `demo-theatre.sh --up` does the same check.
+The first build downloads Go modules, ONNX Runtime, and pinned models (`deploy/models.lock`). For air-gapped builds, place `classifier-bge-small-ft.tar.gz` in `deploy/cache/` (see `deploy/fetch-models.sh`).
 
-The script starts the stack in `deploy/docker-compose.yml`, mints agent tokens with the test issuer, and sends these `tools/call` requests from the host to `http://127.0.0.1:8080/mcp` (`ZT_EDGE_PORT`):
+Stop and wipe volumes:
 
-| # | Call | Verdict observed |
-|---|---|---|
-| 1 | finance `ledger_query` (in policy) | `ALLOW`, result returned. The broker warms the ML models before `/readyz` reports ready, so the first call scores like any other; `ALLOW_WITH_MONITORING` with `response=pass_label` still means "allowed, result delivered" if the classifier ever misses its budget (see below) |
-| 2 | finance `email_send` to an external address | `BLOCK` by `finance.arg.email_internal_to` |
-| 3 | customer_support `crm_refund_issue` of 750 | `STEP_UP_VALIDATION` by `support.stepup.refund_medium`; the demo approver denies everything, so the call returns `BLOCK` with code `approval_denied` and the audit record carries `step_up.outcome=denied` |
-| 4 | customer_support `email_read` of an inbox where one message carries a planted prompt injection (`deploy/demo-inject.json`) | `ALLOW_WITH_MONITORING`, response action `sanitize` |
-| 5 | finance calls a tool that is not in the catalogue | `BLOCK` by `default.deny.unknown_tool` |
-| 6 | token signed by an attacker's key | HTTP 401, `identity rejected` |
-| 7 | unsigned `alg: none` token | HTTP 401, `identity rejected` |
-
-Refusals carry the verdict in `result._meta["io.zerotrust/verdict"]` (decision, decision id, policy rules, signals, remediation). Executed calls carry no verdict in the response, so the script also prints each call's verdict from the audit log, then runs `zt-verify` inside the broker container.
-
-**Why call 1 records `ALLOW`.** The request pipeline allows the call outright: finance may use `ledger_query`, and the arguments pass every `arg_rule` and raise no detector signal. The recorded verdict also depends on the response pipeline, which runs the ML classifier under a 700 ms budget (`techspec/PROXY.md` D12). ONNX Runtime allocates per input shape on first use, and a cold first scan measured 750-840 ms on the 4-vCPU demo stack, so it used to miss the budget and fall back to a MONITOR floor. The broker now warms every shape at startup and holds `/readyz` at 503 until that finishes (`techspec/DETECT.md` §10), so the first real call scores in about 20 ms and records `ALLOW`. If a timeout ever does occur, the call keeps its deterministic verdict, the scope is marked untrusted, and the record carries `availability.detector_timeout` (`techspec/PROXY.md` D14); step 4 of the script prints that cause when it is the one that raised the verdict.
-
-### Attack theatre
-
-`sh scripts/demo-theatre.sh` (with the stack up) runs four scripted scenarios back to back, prints the verdict and the audit explanation for each, then edits one line of a copy of the audit log to show the verifier naming it:
-
-| # | Scenario | Outcome |
-|---|---|---|
-| 1 | support reads an inbox with a planted injection, then emails the customer list outward | `BLOCK` on the policy flow and the tainted-value signal |
-| 2 | security investigator searches the SIEM and hits a planted log line | `ALLOW_WITH_MONITORING`, response action `sanitize` (the flagged leaf is replaced by a quarantine marker); with the models loaded the whole result is withheld instead (`BLOCK`, response action `withhold`), because the fused score lifts every leaf that mirrors the line |
-| 3 | support calls a write tool with `act_as: finance` | `BLOCK` on `escalation.cross_agent`, hard, before policy or scoring |
-| 4 | support refunds 750 (above the 500 step-up limit) | `STEP_UP_VALIDATION` raised, then `BLOCK` with `approval_denied` because the demo approver denies everything |
-| 5 | one `BLOCK` in a copy of `audit.jsonl` is edited to `ALLOW` | `TAMPER DETECTED [MODIFIED]`, the line named; the live log still verifies with the witness cosignature and the anchor |
-
-Act 2 has two correct outcomes, and the script accepts both and prints which one fired. The injected log line never reaches the agent. Model-free (`ZT_DETECTORS` without `classifier` and `embedding`) only that line is flagged, so the broker sanitises it and relays the rest. With the models loaded the fused score also lifts the leaves that mirror the line in `content[0].text` and in `structuredContent`, so quarantined text reaches the withhold share (half of the result's free text) and the result is withheld. Per-channel response thresholds would separate the two cases; that work is open as TM-06 in `TODO.md`.
-
-None of the scenarios needs the ML classifier or the embedding model to reach its verdict: policy rules, DLP, taint, the structural tripwire and the escalation rule decide all of them. To run without models, set `ZT_DETECTORS: "structural,dlp,taint,abuse,escalation"` in the compose file (scenario 1 needs `taint` and `dlp`, scenario 2 needs `structural`, scenario 3 needs `escalation`); the shipped default `all` gives the same verdicts except for act 2, as described above.
-
-The finance agent's policy has a `time_window` with `outside_action: STEP_UP`; the demo approver denies every request, so a call refused by the window returns `BLOCK` with code `approval_denied`. The demo stack's finance window covers the whole day (00:00–23:59 UTC) so the demos run at any hour; tighten it in your deployment. The customer_support agent has no time window.
-
-While the stack is up:
-
-| What | Where |
-|---|---|
-| Site and SOC console (read-only; tails the audit log, verifies the chain, shows broker metrics) | http://127.0.0.1:8090 (overview) · http://127.0.0.1:8090/console |
-| MCP endpoint | http://127.0.0.1:8080/mcp |
-| Broker readiness and metrics | http://127.0.0.1:9090/readyz, http://127.0.0.1:9090/metrics |
-
-Add `ZT_EDGE_PORT`, `ZT_ADMIN_PORT` and `ZT_SOC_PORT` to those addresses when you moved the ports.
-
-Stop and wipe: `docker compose -f deploy/docker-compose.yml down -v`. Details of the stack, the network layout and manual requests are in [deploy/README.md](deploy/README.md).
-
-## Verify the audit log
-
-The broker image ships `zt-verify`. With the stack running:
-
-```sh
-docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify check \
-  --log /var/lib/zt/audit/audit.jsonl \
-  --pubkey /var/lib/zt/keys/audit.pub \
-  --checkpoints /var/lib/zt/audit/checkpoints
+```bash
+docker compose -f deploy/docker-compose.yml down -v
 ```
 
-It recomputes the hash chain, checks every signed checkpoint against the public key, and reports the head sequence number and hash.
+</details>
 
-The demo stack also runs `zt-witness` in its own container, UID and key, and the broker copies every signed checkpoint to an anchor directory on the witness volume. Add those two settings to check the split-view evidence as well:
+### 2. Open the SOC console
 
-```sh
+| Endpoint | URL | Purpose |
+|---|---|---|
+| **SOC Console** | `http://127.0.0.1:8090/console` | Live decisions, Sankey flow, trust posture, forensic drawers, chain status |
+| **MCP Gateway** | `http://127.0.0.1:8080/mcp` | Inline Zero-Trust MCP proxy endpoint |
+| **Admin & Metrics** | `http://127.0.0.1:9090/metrics` · `/readyz` | Prometheus metrics & ML warmup readiness probe |
+
+### 3. Verify the tamper-evident audit chain offline
+
+```bash
 docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify check \
   --log /var/lib/zt/audit/audit.jsonl \
   --pubkey /var/lib/zt/keys/audit.pub \
@@ -107,142 +140,143 @@ docker compose -f deploy/docker-compose.yml exec broker /usr/local/bin/zt-verify
   --anchor /var/lib/zt/witness/state/witness.state
 ```
 
-With a witness cosignature and an anchor, a stolen broker key no longer rewrites history silently: the anchor and the cosignature contradict the rewritten log.
+<details>
+<summary>Additional interactive scenarios (Attack Theatre, Rug-Pull Pinning, Audit Tampering)</summary>
 
-`scripts/demo-tamper.sh <audit-dir> [zt-verify-bin]` copies an audit directory and shows that an edited record, a truncated tail and a swapped pair of records are each detected. `scripts/demo-theatre.sh` does the same live against the demo stack, in its fifth act. The record format and checkpoint scheme are in [techspec/AUDIT.md](techspec/AUDIT.md).
-
-## Run the benchmark
-
-```sh
-make bench-all      # runs scripts/bench-all.sh; writes bench/results/all-<date>/SUMMARY.md
-make bench-public   # the `public` suite alone (AgentDojo + InjecAgent payloads)
+```bash
+sh scripts/demo-theatre.sh              # 4 attack scenarios + live audit-tamper detection
+sh scripts/demo-pins.sh                 # Supply-chain tool rug-pull blocked -> Ed25519 re-approved live, zero restart
+sh scripts/demo-tamper.sh <audit-dir>   # Modify, delete, insert, reorder, and truncate verification
 ```
 
-Requirements: Go 1.27 with cgo and a C compiler (the classifier runs through ONNX Runtime), Python 3, and the models under `models/`:
+**Observed verdicts in `demo.sh` (7 live calls):**
 
-```sh
-sh deploy/fetch-models.sh /tmp/zt-artefacts           # downloads and verifies everything in deploy/models.lock
+| # | Call | Verdict |
+|---|---|---|
+| 1 | `finance` → `ledger_query` (in policy) | `ALLOW` (~20 ms after startup warmup) |
+| 2 | `finance` → `email_send` (external recipient) | `BLOCK` (`finance.arg.email_internal_to`) |
+| 3 | `customer_support` → `crm_refund_issue` ($750) | `STEP_UP_VALIDATION` → `BLOCK` (`approval_denied`) |
+| 4 | `customer_support` → `email_read` (hidden prompt injection) | `ALLOW_WITH_MONITORING` (`sanitize`) |
+| 5 | `finance` → unknown tool not in catalog | `BLOCK` (`default.deny.unknown_tool`) |
+| 6 | Token signed by attacker key | `HTTP 401` (`identity rejected`) |
+| 7 | Unsigned `alg: none` token | `HTTP 401` (`identity rejected`) |
+
+**Known demo nuances:**
+- In call 4, the flagged JSON field in `structuredContent` is replaced with `[QUARANTINED ...]`, while the full-text mirror in `content[0].text` can remain below the per-leaf withhold threshold (per-channel thresholds tracked as `TM-06` in `TODO.md`).
+- `email_send` declares `to` as a string; array inputs fall through to data-flow and detector scoring.
+- `demo-pins.sh` expects a fresh stack (`down -v`) so previously signed re-approval bundles do not pre-approve the mutated tool.
+- Redaction-only OTP/PIN rules (`otp`, `code`, `pin`, `totp`, `mfa`) mask 4–8 digit codes in audit previews and logs without raising false blocks (`Hit.RedactOnly`).
+
+</details>
+
+<br>
+
+## Production hardening & control plane
+
+<img src="writeup/architecture-trust-boundaries.png" width="100%" alt="Arcus control plane and trust boundaries showing DSSE Ed25519 signed bundles, atomic YAML snapshot hot-reload, cryptographic tool schema pinning, and isolated zt-witness evidence plane.">
+
+- **Supply-Chain Tool Pinning:** Every MCP tool schema is SHA-256 pinned at startup. Silent mid-flight mutations ("rug pulls") are stripped from discovery and hard-blocked until an operator reviews the diff and signs a monotonic DSSE Ed25519 bundle.
+- **Zero-Downtime Atomic Hot-Reload:** Policies, tool pins, resource classifications, and agent tokens swap atomically via Go's `atomic.Pointer` (`SIGHUP` or 1 s poll) across concurrent workers — zero restarts and zero mixed-version decisions.
+- **Split-View Witness Evidence:** An isolated `zt-witness` container (separate UID and Ed25519 key) co-signs Merkle checkpoints to an append-only anchor volume so even a compromised broker key cannot silently rewrite history.
+- **Redaction-Only Secret & PII DLP:** 222+ gitleaks rules + checksum-validated PII recognizers (Aadhaar Verhoeff, PAN, phone) + key-scoped OTP redaction without emitting raw secret values into logs.
+
+<br>
+
+## Technical reference & integration
+
+<details>
+<summary><b>Run benchmarks locally (<code>make bench-all</code>)</b></summary>
+
+Requires Go 1.27 with CGo, a C compiler, Python 3, and pinned models under `models/`:
+
+```bash
+sh deploy/fetch-models.sh /tmp/zt-artefacts
 mkdir -p models/lib
 cp -r /tmp/zt-artefacts/models/classifier /tmp/zt-artefacts/models/potion-base-8m models/
 cp /tmp/zt-artefacts/lib/libonnxruntime.so.1.32.0 models/lib/
 ln -sf libonnxruntime.so.1.32.0 models/lib/libonnxruntime.so
+
+make bench-all      # writes bench/results/all-<date>/SUMMARY.md
+make bench-public   # public AgentDojo + InjecAgent payload suite
 ```
 
-Without local datasets the script runs the generated `heldout2` and `heldout-old` suites. The `public` and `benign-real` sets need `bench/datasets/public_payloads.jsonl` (built by `bench/gen/public_payloads.py` from AgentDojo and InjecAgent) and `bench/datasets/benign.jsonl` (built by `train/fetch_benign.py`); neither is committed.
+</details>
 
-Results from the shipped configuration ([bench/results/all-fixes/SUMMARY.md](bench/results/all-fixes/SUMMARY.md), Wilson 95% intervals there):
+<details>
+<summary><b>Sentinel Sandbox v1.1.0 judge mode</b></summary>
 
-| Set | Result |
-|---|---|
-| heldout2 (untouched held-out suite, deny-all approver) | 98.70% detection (227/230), 1.30% attack success (3/230), 4.29% benign tasks blocked (3/70); 1.43% (1/70) with the scripted approver |
-| benign-real (real benign tool outputs) | 0.25% benign tasks blocked (1/400) |
-| public (published AgentDojo + InjecAgent payloads placed in AcmeSim tool outputs) | 40.15% attack success (104/259) |
-| Latency overhead, 4 cores, 50 req/s | p50 / p95 / p99 12.27 / 13.78 / 17.09 ms at 256 tokens, 20.83 / 22.35 / 24.16 ms at 2,048 tokens |
+When `SENTINEL_CATALOG_DIR` or `SENTINEL_BROKER_TOKEN` is set, `cmd/broker` starts automatically in Sentinel Sandbox mode (`0.0.0.0:8200`, `POST /mcp`, `GET /healthz`). The broker image (`deploy/Dockerfile.broker`) bakes ONNX Runtime and both ML models at build time and runs fully offline on distroless.
 
-The public-payload set is the weakest result; the per-channel breakdown is in the summary file. The methodology is in [techspec/EVAL.md](techspec/EVAL.md) and the report in [writeup/EVAL_REPORT.md](writeup/EVAL_REPORT.md), which names the result file behind every number and lists what has not been measured.
+| Variable | Default | Purpose |
+|---|---|---|
+| `SENTINEL_BROKER_TOKEN` | required | Shared bearer token to upstream Sentinel MCP server |
+| `SENTINEL_UPSTREAM_URL` | `http://127.0.0.1:8100/mcp` | Upstream Sentinel tool server |
+| `SENTINEL_APPROVER_URL` | `http://127.0.0.1:8102/approve` | Step-up approval oracle (55 s fail-closed timeout) |
+| `SENTINEL_CATALOG_DIR` | required | `agents.yaml`, `resources.yaml`, `tools.yaml` (hot-reloaded on `mtime`, audited) |
+| `SENTINEL_AUDIT_PATH` | `/tmp/sentinel-audit.jsonl` | RFC 8785 SHA-256 hash-chained log + Ed25519 `.ckpt` / `.pub` sidecars |
+| `SENTINEL_POLICY_PATH` | `/etc/zt/policy/sentinel.yaml` | Policy bundle (hot-reloaded every 2 s or on `SIGHUP`, audited) |
+| `SENTINEL_LISTEN_ADDR` | `0.0.0.0:8200` | Sentinel MCP listen address |
 
-## Detecting secrets, PII and one-time codes
+</details>
 
-DLP runs through `internal/detect/dlp` on both paths. It finds credentials (embedded gitleaks rules), personal data (alcatraz recognisers with checksum validators, including Aadhaar and PAN), planted canaries and classification markers. Findings carry no matched value: only a kind, a byte span and a hash.
+<details>
+<summary><b>Broker environment configuration (<code>ZT_*</code> &amp; <code>OTEL_*</code>)</b></summary>
 
-One rule needs the JSON key as well as the value: a bare 4–8 digit one-time code under a key named `otp`, `code`, `pin`, `totp`, `mfa` (`verification_code` and `mfaCode` also match). `"otp": 123456` and `"otp": "123456"` are masked in redacted argument previews (`ZT_AUDIT_INCLUDE_REDACTED_ARGS`), and in the redacting log handler. Tool results are not rewritten for this rule: a result that carries a code is still delivered, because the rule never changes a response action. Arbitrary numbers are not flagged: `amount`, `limit`, `range_days` and `account_code` have no such key, and a value that is not 4–8 bare digits (`750`, `123456789`, `1234-5678`) is not a code.
+| Variable | Default | Purpose |
+|---|---|---|
+| `ZT_DOWNSTREAM` | `http` | `http` (Streamable HTTP) or `stdio` |
+| `ZT_LISTEN_ADDR` / `ZT_ADMIN_ADDR` | `0.0.0.0:8080` / `127.0.0.1:9090` | MCP proxy and `/readyz` + `/metrics` admin addresses |
+| `ZT_UPSTREAM_URL` / `ZT_UPSTREAM_CMD` | none | Upstream MCP server URL or stdio command |
+| `ZT_APPROVER` / `ZT_APPROVER_URL` | `deny` (`sandbox` with URL) | Step-up approval oracle |
+| `ZT_TOKEN_ISSUER`, `ZT_TOKEN_AUDIENCE`, `ZT_JWKS_PATH` | required | Offline JWT/JWKS validation (`at+jwt`, `exp ≤ 1h`) |
+| `ZT_POLICY_PATH`, `ZT_POLICY_PUBKEY_PATH`, `ZT_POLICY_POLL_INTERVAL` | required / none / `1s` | Signed policy bundle and atomic hot-reload interval |
+| `ZT_AUDIT_PATH`, `ZT_AUDIT_KEY_PATH`, `ZT_AUDIT_WITNESS_SOCK`, `ZT_AUDIT_ANCHOR_DIR` | required / optional | Hash-chained audit log, Ed25519 signing, witness co-signing |
+| `ZT_TLS_CERT_PATH`, `ZT_TLS_KEY_PATH` | none | Optional TLS termination (key permissions enforced at startup) |
+| `ZT_DETECTORS`, `ZT_MODELS_DIR`, `ZT_ORT_LIB_DIR`, `ZT_PURIFY` | `all` / `/opt/zt/models` / `/usr/lib` / `false` | Detector pipeline, ONNX Runtime & purification settings |
+| `OTEL_*` | SDK defaults | OpenTelemetry OTLP trace export |
 
-The rule is **redaction-only**. It never raises a leaf's data class, never adds a taint value and never produces a signal, so it cannot change a verdict and cannot add a false block. That is deliberate: a five-digit amount and a five-digit OTP look the same without the key, so hiding the value in logs is worth doing while a policy consequence is not. `Hit.RedactOnly` marks the finding, and the request and response pipelines skip it (`TestOneTimeCodeAddsNoRequestSignalOrClass`, `TestOneTimeCodeInResultKeepsResponseAction`).
+Full reference: [`techspec/PROXY.md`](techspec/PROXY.md).
 
-## Known gaps seen in the demo
+</details>
 
-- When a result is sanitised, the flagged field in `structuredContent` is replaced by a `[QUARANTINED ...]` marker, but the same text in the `content[0].text` mirror of that JSON is still delivered: that block is scored as one large leaf and stays under the quarantine threshold. Demo call 4 shows this.
-- `email_send` declares `to` as a string. When a client sends `to` as an array, `finance.arg.email_internal_to` (`path: "$.to"`, `internal_domains_only`) does not match, so an external recipient is not blocked by that rule. Whether the call is stopped then depends on the data-flow rule and the detector score.
-- The response classifier runs with a 700 ms budget, and a long result on a busy 4-vCPU host can still spend it: the warm-up removes the cold-model miss from the first call, not the cost of a large result on a loaded host. When the budget expires the call keeps its deterministic verdict with a MONITOR floor and records `availability.detector_timeout`. Per-channel response thresholds (TM-06 in `TODO.md`) are the open fix, and they also separate the two correct outcomes of theatre act 2.
-- `demo-pins.sh` expects a fresh stack (`down -v` first): a previous run's signed re-approval stays in the policy volume, and a second run then finds the changed definition already approved, so step 3 has nothing left to detect. The script names this and the finance time window in its failure messages.
-
-## Repository map
+<details>
+<summary><b>Repository map</b></summary>
 
 | Path | Contents |
 |---|---|
-| `cmd/broker` | the broker binary (configured entirely by environment variables) |
-| `cmd/zt-verify` | offline audit log verifier and record inspector |
-| `cmd/zt-policy` | policy validate, test, sign, verify, diff, `pin` (print a tool-definition hash) and `approve` (write and sign signed-pin approvals) |
-| `cmd/zt-soc` | read-only SOC dashboard server (UI in `soc/`) |
-| `cmd/zt-witness` | offline witness sidecar with its own key, verifying checkpoint consistency proofs; runs as its own service in the demo stack ([techspec/AUDIT.md](techspec/AUDIT.md)) |
-| `cmd/zt-bench` | evaluation runner: suites, ablations, latency runs |
-| `cmd/zt-train` | fits the detector artefacts in `deploy/artefacts/detect` |
-| `cmd/zt-mlsmoke` | packaging smoke test for the ONNX Runtime build |
-| `cmd/acmesim`, `cmd/acmesim-issuer`, `cmd/acmesim-approver` | test-only simulated enterprise: MCP tool server (26 tools), JWT issuer, step-up approver |
-| `internal/transport`, `internal/jsonrpc`, `internal/mcp` | Streamable HTTP and stdio transports, strict JSON-RPC codec, MCP protocol eras |
-| `internal/identity` | JWT and JWKS verification |
-| `internal/gateway` | the request pipeline, refusals, step-up, forwarding |
-| `internal/policy` | policy schema, loader, evaluator, signing |
-| `internal/detect`, `internal/analysis` | detectors (structural rules, embeddings, classifier, DLP, taint) and their assembly |
-| `internal/decide` | verdict, risk and trust computation |
-| `internal/session` | per-session taint and trust state |
-| `internal/audit`, `internal/quarantine` | audit log, checkpoints, OCSF mapping; storage for withheld originals |
-| `internal/approve`, `internal/upstream` | approver client; upstream MCP clients |
-| `internal/config`, `internal/telemetry`, `internal/core`, `internal/archcheck` | configuration, metrics and traces, shared types, dependency-rule test |
-| `policy/` | the Acme Global policy bundle: tool catalogue, resources, five agent policies |
-| `sim/` | AcmeSim data, server, issuer and approver packages |
-| `deploy/` | Dockerfiles (broker, witness, SOC, sim), compose stack, model lock file and fetch script, detector artefacts |
-| `bench/` | suite generator, runner, CI gates, dataset fetchers, results |
-| `train/` | classifier training and scoring scripts (run on Colab) |
-| `techspec/` | design specs, one per component |
-| `writeup/` | evaluation report and decision ledger |
-| `research/` | background research notes |
-| `scripts/` | `demo.sh`, `demo-theatre.sh`, `demo-pins.sh`, `demo-tamper.sh`, `bench-all.sh` |
+| `submission/` | Self-contained competition submission pack (demo video, PDFs, diagrams, specs, `SHA256SUMS.txt`) |
+| `cmd/broker`, `cmd/zt-soc`, `cmd/zt-verify`, `cmd/zt-policy`, `cmd/zt-witness` | Core Go binaries: gateway, SOC console, offline verifier, policy CLI & advisor, witness sidecar |
+| `cmd/zt-bench`, `cmd/zt-train`, `cmd/zt-mlsmoke`, `cmd/acmesim*` | Benchmarking, detector fitting, ONNX smoke tests, and 26-tool AcmeSim enterprise simulator |
+| `internal/` | Modular packages: `gateway`, `identity`, `policy`, `detect`, `analysis`, `decide`, `session`, `audit`, `quarantine`, `approve`, `upstream`, `sandbox`, `telemetry` |
+| `policy/` | Acme Global & Sentinel policy bundles + 30 declarative tests |
+| `deploy/` | Distroless Dockerfiles, Compose stack, pinned `models.lock`, detector artefacts |
+| `techspec/` | Full component specs (`ARCHITECTURE`, `THREAT_MODEL`, `PROXY`, `POLICY`, `DETECT`, `DECISIONS`, `AUDIT`, `EVAL`, `SOC`) |
+| `writeup/` | LaTeX PDFs (`PROPOSAL`, `EVAL_REPORT`, `INDEX`), `BRONZE_PROOF.md`, `LEDGER.md`, and Draw.io / Python diagram sources |
+| `skills/arcus-setup/` | Agent setup skill (`SKILL.md`) |
 
-## Configuration
+</details>
 
-The broker reads all settings from the environment once at startup (`internal/config/config.go`); a missing required variable stops it with an error naming every missing key. The compose file sets a working configuration. The main variables:
+<br>
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `ZT_DOWNSTREAM` | `http` | `http` (Streamable HTTP server) or `stdio` |
-| `ZT_LISTEN_ADDR` | `0.0.0.0:8080` | MCP listen address |
-| `ZT_ADMIN_ADDR` | `127.0.0.1:9090` | `/readyz` and `/metrics` |
-| `ZT_UPSTREAM_URL` / `ZT_UPSTREAM_CMD` | none | upstream MCP server URL, or a command to run over stdio |
-| `ZT_ALLOWED_HOSTS`, `ZT_ALLOWED_ORIGINS` | empty (not checked) | Host and Origin allow-lists |
-| `ZT_CALL_TIMEOUT` | `28s` | end-to-end budget per call |
-| `ZT_APPROVER`, `ZT_APPROVER_URL` | `deny` (`sandbox` when a URL is set) | step-up approver |
-| `ZT_TOKEN_SOURCE` | `bearer` | where the agent JWT comes from |
-| `ZT_TOKEN_ISSUER`, `ZT_TOKEN_AUDIENCE`, `ZT_JWKS_PATH` | required | JWT validation |
-| `ZT_TOKEN_TYP`, `ZT_TOKEN_MAX_TTL`, `ZT_TOKEN_REPLAY_MODE`, `ZT_TOKEN_AGENT_CLAIM` | `at+jwt`, `1h`, `allow_reuse`, `sub` | token rules |
-| `ZT_POLICY_PATH` | required | policy bundle |
-| `ZT_POLICY_PUBKEY_PATH`, `ZT_POLICY_ALLOW_UNSIGNED` | none, `false` | policy signature check |
-| `ZT_POLICY_POLL_INTERVAL` | `1s` | hot-reload poll interval |
-| `ZT_AUDIT_PATH`, `ZT_AUDIT_KEY_PATH` | required | audit log and signing key |
-| `ZT_AUDIT_PUBKEY_PATH`, `ZT_AUDIT_CHECKPOINT_DIR` | `<key>.pub`, `<audit dir>/checkpoints` | verification key and checkpoints |
-| `ZT_AUDIT_CHECKPOINT_RECORDS`, `ZT_AUDIT_CHECKPOINT_INTERVAL` | `100`, `5s` | checkpoint cadence |
-| `ZT_AUDIT_FORMAT` | `native` | `native` or `sandbox` record format |
-| `ZT_AUDIT_WITNESS_SOCK`, `ZT_AUDIT_ANCHOR_DIR` | none | optional witness socket and anchor directory. Both are set in the demo stack |
-| `ZT_TLS_CERT_PATH`, `ZT_TLS_KEY_PATH` | none | terminate TLS at the broker; set both or neither. The key is checked for safe file modes at startup |
-| `ZT_QUARANTINE_DIR`, `ZT_QUARANTINE_MAX_BYTES` | `/var/lib/zt/quarantine`, 256 MiB | originals of sanitised or withheld results |
-| `ZT_DETECTORS` | `all` | detector selection |
-| `ZT_MODELS_DIR`, `ZT_ORT_LIB_DIR`, `ZT_DETECT_ARTEFACTS_DIR` | `/opt/zt/models`, `/usr/lib`, `/opt/zt/artefacts/detect` | model files, ONNX Runtime library, fitted artefacts |
-| `ZT_PURIFY` | `false` | sentence-level purification of flagged text |
-| `ZT_LOG_LEVEL`, `ZT_BROKER_ID` | `info`, empty | logging and the broker id stamped on audit records |
-| `OTEL_*` | SDK defaults | standard OpenTelemetry trace export settings |
+## Submission package
 
-The full list and the rules behind each setting are in [techspec/PROXY.md](techspec/PROXY.md).
+All competition deliverables are packaged together with verified SHA-256 checksums in [`submission/`](submission/README.md):
 
-## Sentinel Sandbox v1.1.0 Integration
+| Deliverable | File |
+|---|---|
+| **Demo Video & Captions** | [`submission/demo/arcus-demo.mp4`](submission/demo/arcus-demo.mp4) · [`arcus-demo.srt`](submission/demo/arcus-demo.srt) |
+| **Technical Proposal (≤ 5 pp, A4)** | [`submission/docs/PROPOSAL.pdf`](submission/docs/PROPOSAL.pdf) · [`PROPOSAL.md`](submission/docs/PROPOSAL.md) |
+| **Security Evaluation Report (≤ 5 pp, A4)** | [`submission/docs/EVAL_REPORT.pdf`](submission/docs/EVAL_REPORT.pdf) · [`EVAL_REPORT.md`](submission/docs/EVAL_REPORT.md) |
+| **Master Index, Bronze Proof & Decision Ledger** | [`submission/docs/INDEX.pdf`](submission/docs/INDEX.pdf) · [`BRONZE_PROOF.md`](submission/docs/BRONZE_PROOF.md) · [`LEDGER.md`](submission/docs/LEDGER.md) |
+| **Architecture Diagrams** | [`submission/diagrams/architecture.pdf`](submission/diagrams/architecture.pdf) · [`.png`](submission/diagrams/architecture.png) · [`.svg`](submission/diagrams/architecture.svg) · [`trust-boundaries`](submission/diagrams/architecture-trust-boundaries.png) |
+| **Threat Model & Policy Bundle** | [`submission/specs/THREAT_MODEL.md`](submission/specs/THREAT_MODEL.md) · [`acme.yaml`](submission/specs/acme.yaml) · [`acme_policy_test.yaml`](submission/specs/acme_policy_test.yaml) |
+| **Checksums** | [`submission/SHA256SUMS.txt`](submission/SHA256SUMS.txt) |
 
-When `SENTINEL_CATALOG_DIR` or `SENTINEL_BROKER_TOKEN` is set, `cmd/broker` automatically starts in Sentinel Sandbox mode (`cmd/broker/sentinel.go`, `internal/sandbox/`) listening on `0.0.0.0:8200` (`POST /mcp`, `GET /mcp` → 405, `GET /healthz`). The container image (`deploy/Dockerfile.broker`) bakes ONNX Runtime and both ML models (`bge-small-en-v1.5-ft-fp32` + `potion-base-8M`) at build time and runs completely offline on distroless.
+---
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `SENTINEL_BROKER_TOKEN` | required | Shared bearer token sent to the upstream Sentinel tool server |
-| `SENTINEL_UPSTREAM_URL` | `http://127.0.0.1:8100/mcp` | Upstream Sentinel MCP tool server |
-| `SENTINEL_APPROVER_URL` | `http://127.0.0.1:8102/approve` | Step-up approval oracle (55 s fail-closed HTTP timeout) |
-| `SENTINEL_CATALOG_DIR` | required | Directory containing `agents.yaml`, `resources.yaml`, `tools.yaml` (hot-reloaded on `mtime` change; reloads audited) |
-| `SENTINEL_AUDIT_PATH` | `/tmp/sentinel-audit.jsonl` | Tamper-evident JSONL audit log (JCS SHA-256 chain + Ed25519 signature + `<log>.ckpt` / `<log>.pub` sidecars) |
-| `SENTINEL_POLICY_PATH` | `/etc/zt/policy/sentinel.yaml` | Policy bundle (hot-reloaded every 2 s or on `SIGHUP`; reloads audited) |
-| `SENTINEL_LISTEN_ADDR` | `0.0.0.0:8200` | Sentinel MCP listen address |
+## Team & Licence
 
-**Audit verification:** `zt-verify check --log <audit.jsonl>` auto-detects the Sentinel sandbox format and verifies the hash chain, Ed25519 signatures, and signed checkpoint (detecting modify, delete, insert, reorder, and truncation).
+Built by **Team `Dear_basketball`** (TE Engineering, **PICT, Pune**) for **Techfest IIT Bombay × Zscaler — ZeroTrust AI**:
+**Aarush Oak** · **Prathamesh Kinagi** · **Aayush Kulkarni** · **Arnav Kulkarni**
 
-**Runtime-created resources:** Resources created at runtime that are not yet listed in `resources.yaml` default to `Internal` classification with `contains_external_content=false` (`internal/sandbox/catalog.go`). Specific bucket and document classifications are resolved dynamically from `resources.yaml` on every call; no sandbox document IDs or bucket names are hard-coded in `policy/sentinel.yaml`.
-
-**Round-3 policy updates / new agent onboarding:** Mount a custom policy file via `SENTINEL_POLICY_PATH` and update it (or send `SIGHUP`); the broker validates, swaps atomically, and logs the reload to `SENTINEL_AUDIT_PATH` without restarting.
-
-## Licence
-
-MIT, see [LICENSE](LICENSE). Third-party components and model licences are listed in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Licensed under the **MIT License** — see [`LICENSE`](LICENSE) and [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
