@@ -3,7 +3,7 @@
 **Competition:** Techfest IIT Bombay × Zscaler — ZeroTrust AI: Securing the Agentic Enterprise  
 **Team:** `Dear_basketball` — Aarush Oak, Prathamesh Kinagi, Aayush Kulkarni, Arnav Kulkarni (PICT, Pune)  
 **System:** Arcus — Inline Zero-Trust Security Gateway for MCP AI Agents  
-**Repository:** `github.com/aarush323/zscalerthon` (MIT License)
+**Repository:** `github.com/aarush323/zscalerthon` (MIT License · frozen submission tag: `submission-r1` on `main`)
 
 ---
 
@@ -14,7 +14,7 @@
 | **Demo Video (5:40, 1080p)** | `submission/demo/arcus-demo.mp4` · `arcus-demo.srt` | Full walkthrough: problem, two gates, live verdicts, benchmarks, tamper catch, bonuses |
 | **Technical Proposal** (≤ 5 pages, A4) | `writeup/PROPOSAL.pdf` · `writeup/PROPOSAL.md` | Architecture, threat model, trade-offs, two bonus features, verified results |
 | **Security Evaluation Report** (≤ 5 pages, A4) | `writeup/EVAL_REPORT.pdf` · `writeup/EVAL_REPORT.md` | Sentinel Sandbox v1.1.0 + Live LLM + internal benchmarks + known limits |
-| **Bronze Milestone Proof** | `writeup/BRONZE_PROOF.md` | Offline Docker `BRONZE: PASS` + `AUDIT: PASS` (5/5 tamper modes, commit `ac2bfec`) |
+| **Bronze Milestone Proof** | `writeup/BRONZE_PROOF.md` | Offline Docker `BRONZE: PASS` + `AUDIT: PASS` (5/5 tamper modes, tag `submission-r1`) |
 | **Master Index** (A4) | `writeup/INDEX.pdf` · `writeup/INDEX.md` | This document |
 | **Architecture Diagrams** | `writeup/architecture.png` / `.svg` / `.pdf` (data path), `writeup/architecture-trust-boundaries.png` / `.svg` (trust boundaries), `writeup/architecture-slides-16x9.png` | Generated from `writeup/diagram/arch.py` → `arcus-architecture.drawio`; live view in `/console` |
 | **Threat Model & Control Matrix** | `techspec/THREAT_MODEL.md` | 42 threats, **143/145 controls built, 2 partial, 0 not built** (`scripts/tm_counts.py`); OWASP LLM 2025, OWASP Agentic, MITRE ATLAS |
