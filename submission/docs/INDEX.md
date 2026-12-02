@@ -1,7 +1,8 @@
 # Arcus: Master Submission Index
 
 **Competition:** Techfest IIT Bombay × Zscaler — ZeroTrust AI: Securing the Agentic Enterprise  
-**System:** Arcus — Inline Zero-Trust Security Broker for MCP AI Agents  
+**Team:** `Dear_basketball` — Aarush Oak, Prathamesh Kinagi, Aayush Kulkarni, Arnav Kulkarni (PICT, Pune)  
+**System:** Arcus — Inline Zero-Trust Security Gateway for MCP AI Agents  
 **Repository:** `github.com/aarush323/zscalerthon` (MIT License)
 
 ---
@@ -10,6 +11,7 @@
 
 | Deliverable | Path / Artifact | Notes |
 |---|---|---|
+| **Demo Video (5:40, 1080p)** | `submission/demo/arcus-demo.mp4` · `arcus-demo.srt` | Full walkthrough: problem, two gates, live verdicts, benchmarks, tamper catch, bonuses |
 | **Technical Proposal** (≤ 5 pages, A4) | `writeup/PROPOSAL.pdf` · `writeup/PROPOSAL.md` | Architecture, threat model, trade-offs, two bonus features, verified results |
 | **Security Evaluation Report** (≤ 5 pages, A4) | `writeup/EVAL_REPORT.pdf` · `writeup/EVAL_REPORT.md` | Sentinel Sandbox v1.1.0 + Live LLM + internal benchmarks + known limits |
 | **Master Index** (A4) | `writeup/INDEX.pdf` · `writeup/INDEX.md` | This document |

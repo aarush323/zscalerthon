@@ -7,8 +7,8 @@
 
 \arcustitle
   {Arcus: Security Evaluation Report}
-  {Sentinel Sandbox v1.1.0 (Docker Judge + Live \code{gemma4:e4b}) and Internal AcmeSim Benchmarks}
-  {Shipped Configuration: Offline Distroless \code{linux/amd64} $\cdot$ ONNX \code{bge-small-en-v1.5-ft-fp32} + Pure-Go \code{potion-base-8M}}
+  {Security Evaluation Report --- Techfest IIT Bombay $\times$ Zscaler, ZeroTrust AI}
+  {\textbf{Team Dear\_basketball:} Aarush Oak, Prathamesh Kinagi, Aayush Kulkarni, Arnav Kulkarni --- PICT, Pune}
 
 \begin{arcusabstract}
 This report evaluates the shipped Arcus inline MCP security broker across two independent evidence streams: (1) official \textbf{Sentinel Sandbox v1.1.0} suites running in the offline \code{linux/amd64} Docker judge container and in Live LLM mode with \code{ollama:gemma4:e4b-it-q4\_K\_M} on native \code{linux/amd64} + Tesla T4, and (2) internal \textbf{AcmeSim} held-out (\code{heldout2}), public-corpus (\code{public}), real-benign (\code{benign-real}), 4-CPU latency, policy hot-reload, and audit tamper suites (\code{bench/results/all-fixes/}). All confidence intervals are Wilson 95\%. Every measured miss, rejected model candidate, and structural residual risk is reported without masking.
