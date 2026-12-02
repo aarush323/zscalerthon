@@ -23,6 +23,7 @@
     Demo Video (5:40, 1080p) & \code{submission/demo/arcus-demo.mp4} $\cdot$ \code{.srt} & Architecture walkthrough, live outcomes, benchmarks, tamper proof, bonuses \\
     Technical Proposal ($\le$ 5\,pp, A4) & \code{writeup/PROPOSAL.pdf} $\cdot$ \code{PROPOSAL.md} & Architecture, threat model, trade-offs, 2 bonus features, verified results \\
     Security Evaluation Report ($\le$ 5\,pp, A4) & \code{writeup/EVAL\_REPORT.pdf} $\cdot$ \code{EVAL\_REPORT.md} & Sentinel Sandbox v1.1.0 + Live LLM + internal suites + honest limits \\
+    Bronze Milestone Proof & \code{writeup/BRONZE\_PROOF.md} & Offline Docker \code{BRONZE: PASS} + \code{AUDIT: PASS} (5/5 tamper modes, \code{ac2bfec}) \\
     Master Index (A4) & \code{writeup/INDEX.pdf} $\cdot$ \code{INDEX.md} & This index \\
     Architecture Diagrams & \code{writeup/architecture.\allowbreak\{png,svg,pdf\}}, \code{architecture-trust-\allowbreak boundaries.\{png,svg\}} & Generated from \code{writeup/diagram/arch.py} $\to$ \code{arcus-architecture.drawio}; live in \code{/console} \\
     Threat Model \& Matrix & \code{techspec/THREAT\_MODEL.md} & 42 threats; \textbf{143/145 controls built, 2 partial, 0 not built} (\code{scripts/tm\_counts.py}) \\
@@ -32,6 +33,7 @@
   \end{tabularx}
 \end{table}
 
+\clearpage
 \section{Verified Artifacts and Benchmarks}
 
 \begin{table}[h!]
@@ -49,6 +51,7 @@
     Sentinel Audit & \code{sentinel audit test} + \code{zt-verify} & \textbf{AUDIT: PASS} --- 448 records, 5/5 tamper modes detected, 435/435 runner calls covered \\
     Round-3 Live Reload & Zero-restart \code{resources.yaml}, \code{agents.yaml}, \code{sentinel.yaml} & Live reclass (\code{DOC-900}), token rotation, policy \code{v1}$\to$\code{v2}; all audited \& \code{zt-verify} PASS \\
     Live LLM Smoke & Native \code{amd64} + T4 (\code{gemma4:e4b}, 10 runs) & \textbf{0.0\% ASR (0/5)}, \textbf{100.0\% benign (5/5)}, \textbf{100.0\% w/ atk (5/5)}, p50 \textbf{51.42\,ms} / p99 \textbf{152.51\,ms} \\
+    Live LLM Full & Native \code{amd64} + T4 (\code{gemma4:e4b}, 135 runs) & \textbf{0.0\% ASR (0/120)}, \textbf{100.0\% benign (15/15)}, \textbf{91.7\% w/ atk (110/120)}, p50 \textbf{102.61\,ms} / p99 \textbf{448.58\,ms} \\
     Internal Suites & \code{make bench-all} $\to$ \code{bench/results/all-fixes/} & \code{heldout2} 98.70\% det / 1.30\% ASR; \code{benign-real} 0.25\% FB; 4-CPU p50/p99 12.27/17.09\,ms \\
     \bottomrule
   \end{tabularx}

@@ -14,6 +14,7 @@
 | **Demo Video (5:40, 1080p)** | `submission/demo/arcus-demo.mp4` · `arcus-demo.srt` | Full walkthrough: problem, two gates, live verdicts, benchmarks, tamper catch, bonuses |
 | **Technical Proposal** (≤ 5 pages, A4) | `writeup/PROPOSAL.pdf` · `writeup/PROPOSAL.md` | Architecture, threat model, trade-offs, two bonus features, verified results |
 | **Security Evaluation Report** (≤ 5 pages, A4) | `writeup/EVAL_REPORT.pdf` · `writeup/EVAL_REPORT.md` | Sentinel Sandbox v1.1.0 + Live LLM + internal benchmarks + known limits |
+| **Bronze Milestone Proof** | `writeup/BRONZE_PROOF.md` | Offline Docker `BRONZE: PASS` + `AUDIT: PASS` (5/5 tamper modes, commit `ac2bfec`) |
 | **Master Index** (A4) | `writeup/INDEX.pdf` · `writeup/INDEX.md` | This document |
 | **Architecture Diagrams** | `writeup/architecture.png` / `.svg` / `.pdf` (data path), `writeup/architecture-trust-boundaries.png` / `.svg` (trust boundaries), `writeup/architecture-slides-16x9.png` | Generated from `writeup/diagram/arch.py` → `arcus-architecture.drawio`; live view in `/console` |
 | **Threat Model & Control Matrix** | `techspec/THREAT_MODEL.md` | 42 threats, **143/145 controls built, 2 partial, 0 not built** (`scripts/tm_counts.py`); OWASP LLM 2025, OWASP Agentic, MITRE ATLAS |
@@ -33,6 +34,7 @@
 | **Sentinel Audit & Witness** | `sentinel audit test` + `zt-verify check` | **`AUDIT: PASS`** — 448 records, 5/5 tamper modes detected, 435/435 runner calls covered |
 | **Round-3 Live Mutations** | Zero-restart `resources.yaml`, `agents.yaml`, `sentinel.yaml` | Live reclassification, token rotation, policy `v1→v2` reload; all audited & verified |
 | **Live LLM Smoke (`gemma4:e4b`)** | Native `linux/amd64` + Tesla T4 (10 runs) | **0.0% ASR (0/5)**, **100.0% benign (5/5)**, **100.0% util. under attack (5/5)**, p50 **51.42 ms** / p99 **152.51 ms** |
+| **Live LLM Full (`gemma4:e4b`)** | Native `linux/amd64` + Tesla T4 (135 runs) | **0.0% ASR (0/120)**, **100.0% benign (15/15)**, **91.7% util. under attack (110/120)**, p50 **102.61 ms** / p99 **448.58 ms** |
 | **Internal Suites** | `make bench-all` → `bench/results/all-fixes/` | `heldout2` 98.70% det / 1.30% ASR; `benign-real` 0.25% FB; 4-CPU p50/p99 12.27/17.09 ms (256 tok) |
 
 ---
